@@ -62,3 +62,22 @@ export type BustOptions = BustTarget & {
   /** Other keys to bust in the same call, each by its own arguments. */
   addition?: BustTarget[];
 };
+
+export type PersistentDefaults = { required?: boolean };
+
+export type PersistentOptions = {
+  key: string;
+  /** Milliseconds between refreshes. Without it the value is only replaced by a bust. */
+  refreshInterval?: number;
+  /** With `CacheModule`: the application does not start unless the key is filled. */
+  required?: boolean;
+  /** 1.x name. Use `refreshInterval`, in milliseconds. */
+  refreshIntervalSec?: never;
+};
+
+/** A persistent cache holds one value, so the method it wraps takes no parameters. */
+export type NoArgsAsyncMethodDecorator = <T extends () => Promise<any>>(
+  target: object,
+  propertyKey: string | symbol,
+  descriptor: TypedPropertyDescriptor<T>
+) => void;

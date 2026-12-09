@@ -7,6 +7,9 @@ import {
   AsyncMethodDecorator,
   BustOptions,
   ICacheStorage,
+  NoArgsAsyncMethodDecorator,
+  PersistentDefaults,
+  PersistentOptions,
   TemporalDefaults,
   TemporalOptions,
 } from "./types";
@@ -46,6 +49,14 @@ const wrap = (
 const isUsableTtl = (ttl: unknown): ttl is number =>
   typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0;
 
+/** Above this a Node timer fires every millisecond instead. */
+const LONGEST_TIMER = 2 ** 31 - 1;
+
+const ownerOf = (target: object, propertyKey: string | symbol): string => {
+  const owner = typeof target === "function" ? target : target.constructor;
+  return `${owner.name}.${String(propertyKey)}`;
+};
+
 export interface CacheFactory {
   /**
    * Builds the decorator for temporal caches: entries are kept for `ttl`
@@ -55,6 +66,15 @@ export interface CacheFactory {
   temporal<D extends TemporalDefaults = {}>(
     defaults?: D
   ): (options: TemporalOptions<D>) => AsyncMethodDecorator;
+
+  /**
+   * Builds the decorator for persistent caches: one value per key, kept until
+   * it is refreshed or busted. `defaults.required` applies to every decorator
+   * that does not give its own.
+   */
+  persistent(
+    defaults?: PersistentDefaults
+  ): (options: PersistentOptions) => NoArgsAsyncMethodDecorator;
 
   /**
    * Builds the decorator for methods that change the data behind a cache.
@@ -88,6 +108,36 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
             return engine.read(key, argsText, ttl, () => original.apply(this, args));
           }
         );
+      };
+    },
+
+    persistent: (defaults) => (options) => {
+      const { key, refreshInterval } = options;
+      const required = options.required ?? defaults?.required ?? false;
+      if (
+        refreshInterval !== undefined &&
+        !(isUsableTtl(refreshInterval) && refreshInterval <= LONGEST_TIMER)
+      ) {
+        throw new Error(
+          `Persistent cache "${key}" has an unusable refreshInterval: it must be a positive number of milliseconds, at most ${LONGEST_TIMER} (about 24 days).`
+        );
+      }
+
+      return (target, propertyKey, descriptor) => {
+        wrap(descriptor, { kind: "persistent", key, engine }, (original) => {
+          engine.declarePersistent({
+            key,
+            required,
+            refreshInterval,
+            owner: ownerOf(target, propertyKey),
+            original: original as () => Promise<unknown>,
+          });
+
+          return async function (this: unknown, ...args: unknown[]) {
+            if (args.length) throw new Error("arguments are not supported for persistent cache");
+            return engine.readPersistent(key, this as object);
+          };
+        });
       };
     },
 

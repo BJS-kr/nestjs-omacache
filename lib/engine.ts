@@ -14,6 +14,30 @@ interface Flight {
   promise: Promise<unknown>;
 }
 
+/** A key that holds one value, filled by the engine rather than by its readers. */
+interface Persistent {
+  key: string;
+  required: boolean;
+  refreshInterval?: number;
+  /** `Class.method`, for messages. */
+  owner: string;
+  original: () => Promise<unknown>;
+  instance?: object;
+  boundByModule: boolean;
+  timer?: NodeJS.Timeout;
+  /** The fill under way, if any. Readers that miss wait for it. */
+  filling?: Promise<unknown>;
+  warned: boolean;
+}
+
+export interface PersistentDeclaration {
+  key: string;
+  required: boolean;
+  refreshInterval?: number;
+  owner: string;
+  original: () => Promise<unknown>;
+}
+
 const isHit = (entry: unknown, token: unknown): entry is Envelope =>
   typeof token === "string" &&
   typeof entry === "object" &&
@@ -41,6 +65,7 @@ export class CacheEngine {
   /** key -> argument text -> flight */
   private readonly flights = new Map<string, Map<string, Flight>>();
   private readonly tokenCreations = new Map<string, Promise<string>>();
+  private readonly persistents = new Map<string, Persistent>();
 
   private constructor(private readonly storage: ICacheStorage) {}
 
@@ -133,8 +158,9 @@ export class CacheEngine {
    */
   async bust(target: { key: string; all: boolean; argsText: string }): Promise<void> {
     const { key, all, argsText } = target;
+    const persistent = this.persistents.get(key);
     try {
-      if (all) {
+      if (all || persistent) {
         // Callers from now on must not join a computation that began before
         // the write finished, and such a computation must not be stored.
         this.flights.delete(key);
@@ -144,8 +170,130 @@ export class CacheEngine {
         await this.delete(entryKey(key, argsText));
       }
     } catch (cause) {
-      this.log.report("bust", key, cause);
+      this.log.report(persistent ? "bustPersistent" : "bust", key, cause);
     }
+
+    // Not waited for: the write is done, and readers wait for the refill
+    // themselves. Tried even when the bust failed, since a refill that
+    // succeeds replaces the stale value.
+    if (persistent?.instance) void this.fillLogged(key, "refillAfterBust");
+  }
+
+  /** Registers a persistent key. A key can be declared once per storage. */
+  declarePersistent(declaration: PersistentDeclaration): void {
+    const declared = this.persistents.get(declaration.key);
+    if (declared) {
+      throw new Error(
+        `Persistent cache key "${declaration.key}" is already declared by ${declared.owner}. ${declaration.owner} cannot declare it again on the same storage.`
+      );
+    }
+    this.persistents.set(declaration.key, { ...declaration, boundByModule: false, warned: false });
+  }
+
+  persistent(key: string): { required: boolean; owner: string; bound: boolean } | undefined {
+    const persistent = this.persistents.get(key);
+    return (
+      persistent && {
+        required: persistent.required,
+        owner: persistent.owner,
+        bound: persistent.instance !== undefined,
+      }
+    );
+  }
+
+  /** Sets the instance fills run on and (re)starts the refresh timer. */
+  bind(key: string, instance: object, byModule: boolean): void {
+    const persistent = this.persistents.get(key);
+    if (!persistent) return;
+
+    persistent.instance = instance;
+    persistent.boundByModule = byModule;
+
+    clearInterval(persistent.timer);
+    persistent.timer = undefined;
+    if (persistent.refreshInterval !== undefined) {
+      persistent.timer = setInterval(() => {
+        // a fill that takes longer than the interval is not piled upon
+        if (!persistent.filling) void this.fillLogged(key, "refresh");
+      }, persistent.refreshInterval);
+      persistent.timer.unref();
+    }
+  }
+
+  /**
+   * Reads a persistent key for a caller. Without `CacheModule` nothing has
+   * bound an instance yet, so the first caller becomes the instance.
+   */
+  readPersistent<T>(key: string, caller: object): Promise<T> {
+    const persistent = this.persistents.get(key)!;
+
+    if (!persistent.instance) this.bind(key, caller, false);
+    if (persistent.required && !persistent.boundByModule && !persistent.warned) {
+      persistent.warned = true;
+      this.log.report("requiredWithoutModule", key);
+    }
+
+    const compute = () => persistent.original.call(caller);
+    return this.read(key, "", undefined, () =>
+      persistent.filling ? persistent.filling.catch(compute) : compute()
+    ) as Promise<T>;
+  }
+
+  /**
+   * Computes the value on the bound instance and stores it. Always computes.
+   * Rejects when the method or any storage call fails.
+   */
+  fill(key: string): Promise<unknown> {
+    const persistent = this.persistents.get(key);
+    if (!persistent) {
+      return Promise.reject(new Error(`No persistent cache is declared for key "${key}".`));
+    }
+
+    const filling = this.runFill(persistent);
+    persistent.filling = filling;
+    // An older fill that ends later must not hide a newer one from readers.
+    const done = () => {
+      if (persistent.filling === filling) persistent.filling = undefined;
+    };
+    filling.then(done, done);
+    return filling;
+  }
+
+  /** `fill`, with a failure logged instead of thrown. */
+  async fillLogged(
+    key: string,
+    kind: "fillAtStartup" | "refresh" | "refillAfterBust"
+  ): Promise<void> {
+    try {
+      await this.fill(key);
+    } catch (cause) {
+      this.log.report(kind, key, cause);
+    }
+  }
+
+  /** Stops every refresh timer and lets go of the bound instances. */
+  release(): void {
+    for (const persistent of this.persistents.values()) {
+      clearInterval(persistent.timer);
+      persistent.timer = undefined;
+      persistent.instance = undefined;
+      persistent.boundByModule = false;
+    }
+  }
+
+  private async runFill(persistent: Persistent): Promise<unknown> {
+    const { key, instance } = persistent;
+    if (!instance) throw new Error(`Key "${key}" has no instance to be filled from yet.`);
+
+    // Stored with the token read before computing, like any entry: a bust
+    // during the computation makes the result a miss instead of a stale hit.
+    let token = await this.get(tokenKey(key));
+    if (typeof token !== "string") token = await this.createToken(key);
+
+    const value = await persistent.original.call(instance);
+    const envelope: Envelope = { v: value, g: token as string };
+    await this.set(entryKey(key, ""), envelope);
+    return value;
   }
 
   private createToken(key: string): Promise<string> {

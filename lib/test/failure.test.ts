@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { deepEqual, equal } from "node:assert/strict";
 import { Cache } from "../cache";
+import { CacheEngine } from "../engine";
 import { failureMessage } from "../logger";
 import { FlakyStorage } from "./support/flaky-storage";
 import { RecordedLogs, recordLogs } from "./support/recording-logger";
@@ -152,3 +153,54 @@ for (const throwSync of [false, true]) {
     });
   });
 }
+
+describe("persistent cache on a failing storage", () => {
+  it("keeps the process alive and logs when a refresh cannot be stored", async () => {
+    const storage = new FlakyStorage();
+    const Persistent = Cache({ storage }).persistent();
+    let calls = 0;
+    class Service {
+      @Persistent({ key: "config", refreshInterval: 40 })
+      async config() {
+        return ++calls;
+      }
+    }
+    const service = new Service();
+    equal(await service.config(), 1);
+
+    storage.failSet = true;
+    await sleep(150);
+    storage.failSet = false;
+
+    deepEqual(logs.errors, [failureMessage("refresh", "config")]);
+    equal(await service.config(), 1); // the value stored before the failures
+    CacheEngine.for(storage).release();
+  });
+
+  it("logs a failed bust of a persistent key with its own consequence", async () => {
+    const storage = new FlakyStorage();
+    const cache = Cache({ storage });
+    const Persistent = cache.persistent();
+    const Bust = cache.bust();
+    class Service {
+      @Persistent({ key: "config" })
+      async config() {
+        return 1;
+      }
+      @Bust({ key: "config" })
+      async update() {
+        return "updated";
+      }
+    }
+    const service = new Service();
+    await service.config();
+
+    storage.failSet = true;
+    equal(await service.update(), "updated");
+    await sleep(20);
+    storage.failSet = false;
+
+    equal(logs.errors[0], failureMessage("bustPersistent", "config"));
+    CacheEngine.for(storage).release();
+  });
+});

@@ -23,7 +23,6 @@ interface Persistent {
   owner: string;
   original: () => Promise<unknown>;
   instance?: object;
-  boundByModule: boolean;
   timer?: NodeJS.Timeout;
   /** The fill under way, if any. Readers that miss wait for it. */
   filling?: Promise<unknown>;
@@ -50,6 +49,9 @@ const isHit = (entry: unknown, token: unknown): entry is Envelope =>
  */
 export class CacheEngine {
   private static readonly engines = new WeakMap<ICacheStorage, CacheEngine>();
+
+  /** How many `CacheModule`s are alive in this process. Kept by the module. */
+  static activeModules = 0;
 
   /** One engine per storage object, however many decorators are built on it. */
   static for(storage: ICacheStorage): CacheEngine {
@@ -187,7 +189,7 @@ export class CacheEngine {
         `Persistent cache key "${declaration.key}" is already declared by ${declared.owner}. ${declaration.owner} cannot declare it again on the same storage.`
       );
     }
-    this.persistents.set(declaration.key, { ...declaration, boundByModule: false, warned: false });
+    this.persistents.set(declaration.key, { ...declaration, warned: false });
   }
 
   persistent(key: string): { required: boolean; owner: string; bound: boolean } | undefined {
@@ -202,12 +204,11 @@ export class CacheEngine {
   }
 
   /** Sets the instance fills run on and (re)starts the refresh timer. */
-  bind(key: string, instance: object, byModule: boolean): void {
+  bind(key: string, instance: object): void {
     const persistent = this.persistents.get(key);
     if (!persistent) return;
 
     persistent.instance = instance;
-    persistent.boundByModule = byModule;
 
     clearInterval(persistent.timer);
     persistent.timer = undefined;
@@ -227,8 +228,8 @@ export class CacheEngine {
   readPersistent<T>(key: string, caller: object): Promise<T> {
     const persistent = this.persistents.get(key)!;
 
-    if (!persistent.instance) this.bind(key, caller, false);
-    if (persistent.required && !persistent.boundByModule && !persistent.warned) {
+    if (!persistent.instance) this.bind(key, caller);
+    if (persistent.required && CacheEngine.activeModules === 0 && !persistent.warned) {
       persistent.warned = true;
       this.log.report("requiredWithoutModule", key);
     }
@@ -277,7 +278,6 @@ export class CacheEngine {
       clearInterval(persistent.timer);
       persistent.timer = undefined;
       persistent.instance = undefined;
-      persistent.boundByModule = false;
     }
   }
 

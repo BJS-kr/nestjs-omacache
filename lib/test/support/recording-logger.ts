@@ -5,17 +5,17 @@ export interface RecordedLogs {
   /** Second argument given to `error`, normally the stack of the cause. */
   stacks: (string | undefined)[];
   warnings: string[];
+  /** For Nest's testing module, which installs a logger of its own unless given one. */
+  sink: LoggerService;
   restore(): void;
 }
 
 /** Routes everything written through Nest's `Logger` into arrays. */
 export const recordLogs = (): RecordedLogs => {
-  const logs: RecordedLogs = {
-    errors: [],
-    stacks: [],
-    warnings: [],
-    restore: () => Logger.overrideLogger(new Logger() as unknown as LoggerService),
-  };
+  const errors: string[] = [];
+  const stacks: (string | undefined)[] = [];
+  const warnings: string[] = [];
+  const logs = { errors, stacks, warnings };
   const sink: LoggerService = {
     log: () => {},
     debug: () => {},
@@ -27,5 +27,9 @@ export const recordLogs = (): RecordedLogs => {
     },
   };
   Logger.overrideLogger(sink);
-  return logs;
+  return {
+    ...logs,
+    sink,
+    restore: () => Logger.overrideLogger(new Logger() as unknown as LoggerService),
+  };
 };

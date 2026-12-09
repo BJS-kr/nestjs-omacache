@@ -1,76 +1,112 @@
-import { Injectable, OnModuleInit } from "@nestjs/common";
-import { DiscoveryService, MetadataScanner, Reflector } from "@nestjs/core";
-import { InstanceWrapper } from "@nestjs/core/injector/instance-wrapper";
+import { Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { DiscoveryService, MetadataScanner } from "@nestjs/core";
+import { CacheMetadata } from "./cache";
 import { CACHE } from "./constants";
-import { CacheKind, CacheOptions } from "./types";
-import { cacheEventEmitter } from "./cache.legacy";
+import { CacheEngine } from "./engine";
 
+type Wrapper = ReturnType<DiscoveryService["getProviders"]>[number];
+
+interface PersistentMethod {
+  engine: CacheEngine;
+  key: string;
+  /** Absent when the provider is created per request or per injection. */
+  instance?: object;
+}
+
+/**
+ * Fills persistent caches when the application starts, makes startup depend
+ * on the required ones, and stops their refreshes when it closes.
+ */
 @Injectable()
-export class CacheService implements OnModuleInit {
+export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly engines = new Set<CacheEngine>();
+  private counted = true;
+
   constructor(
-    private readonly discoveryService: DiscoveryService,
-    private readonly scanner: MetadataScanner,
-    private readonly reflector: Reflector
-  ) {}
-
-  private getAllInstances() {
-    return [
-      ...this.discoveryService.getControllers(),
-      ...this.discoveryService.getProviders(),
-    ];
+    private readonly discovery: DiscoveryService,
+    private readonly scanner: MetadataScanner
+  ) {
+    // From here on a required key is this module's to fill, also for calls
+    // made before the application has finished starting.
+    CacheEngine.activeModules++;
   }
 
-  private canExplore(instance: InstanceWrapper<any>) {
-    return (
-      instance.isDependencyTreeStatic() &&
-      instance.metatype &&
-      instance.instance
-    );
-  }
+  async onApplicationBootstrap(): Promise<void> {
+    const methods = this.persistentMethods();
+    for (const { engine } of methods) this.engines.add(engine);
 
-  private extractCacheMetadata(instances: InstanceWrapper<any>[]) {
-    return instances
-      .filter(this.canExplore)
-      .map(({ instance }) => ({
-        instance,
-        methodNames: [
-          ...new Set(
-            this.scanner.getAllMethodNames(Object.getPrototypeOf(instance))
-          ),
-        ],
-      }))
-      .map(({ instance, methodNames }) => ({
-        instance,
-        methods: methodNames
-          .map((methodName) => ({
-            method: instance[methodName],
-            methodName,
-          }))
-          .filter(({ method }) => this.reflector.get(CACHE, method)),
-      }))
-      .filter(({ methods }) => methods.length)
-      .flatMap(({ instance, methods }) =>
-        methods.map(({ method, methodName }) => ({
-          instance,
-          cacheOptions: this.reflector.get<CacheOptions<CacheKind>>(
-            CACHE,
-            method
-          ),
-          methodName,
-        }))
-      );
-  }
-
-  private initializeAllPersistentCache() {
-    this.extractCacheMetadata(this.getAllInstances()).forEach(
-      ({ instance, cacheOptions }) => {
-        const { kind, key } = cacheOptions;
-        if (kind === "persistent") cacheEventEmitter.emit(key, instance);
+    try {
+      for (const { engine, key, instance } of methods) {
+        if (!instance && engine.persistent(key)?.required) {
+          throw new Error(
+            `Key "${key}" is required, but its provider is not statically scoped. It cannot be filled at startup.`
+          );
+        }
       }
-    );
+
+      const required: Promise<unknown>[] = [];
+      const bound = new Map<CacheEngine, Set<string>>();
+      for (const { engine, key, instance } of methods) {
+        if (!instance) continue;
+        // one provider can be registered more than once
+        const keys = bound.get(engine) ?? new Set<string>();
+        bound.set(engine, keys);
+        if (keys.has(key)) continue;
+        keys.add(key);
+
+        engine.bind(key, instance);
+        if (engine.persistent(key)?.required) {
+          required.push(
+            engine.fill(key).catch((cause) => {
+              throw new Error(`Failed to fill required key "${key}" at startup.`, { cause });
+            })
+          );
+        } else {
+          void engine.fillLogged(key, "fillAtStartup");
+        }
+      }
+      await Promise.all(required);
+    } catch (error) {
+      this.onModuleDestroy();
+      throw error;
+    }
   }
 
-  onModuleInit() {
-    this.initializeAllPersistentCache();
+  onModuleDestroy(): void {
+    for (const engine of this.engines) engine.release();
+    if (this.counted) {
+      this.counted = false;
+      CacheEngine.activeModules--;
+    }
+  }
+
+  private persistentMethods(): PersistentMethod[] {
+    const wrappers: Wrapper[] = [
+      ...this.discovery.getControllers(),
+      ...this.discovery.getProviders(),
+    ];
+    const found: PersistentMethod[] = [];
+
+    for (const wrapper of wrappers) {
+      const instance: unknown = wrapper.isDependencyTreeStatic() ? wrapper.instance : undefined;
+      const usable = typeof instance === "object" && instance !== null;
+      const prototype: unknown = usable
+        ? Object.getPrototypeOf(instance)
+        : (wrapper.metatype as { prototype?: unknown } | null | undefined)?.prototype;
+      if (typeof prototype !== "object" || prototype === null) continue;
+
+      for (const name of new Set(this.scanner.getAllMethodNames(prototype))) {
+        const method: unknown = (prototype as Record<string, unknown>)[name];
+        if (typeof method !== "function") continue;
+        const metadata: CacheMetadata | undefined = Reflect.getMetadata(CACHE, method);
+        if (metadata?.kind !== "persistent") continue;
+        found.push({
+          engine: metadata.engine,
+          key: metadata.key,
+          instance: usable ? (instance as object) : undefined,
+        });
+      }
+    }
+    return found;
   }
 }

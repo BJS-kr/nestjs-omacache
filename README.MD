@@ -1,9 +1,9 @@
 # NestJS-Omacache
 
 <p align="center"> 
-<img src="https://github.com/TeamSparta-Inc/nestjs-cache/assets/119388148/c686a2a8-a785-4dba-8a5c-6bce1dd68b45" alt="omacache_logo" width="350" align="center"/>
+<img src="https://raw.githubusercontent.com/BJS-kr/nestjs-omacache/main/docs/logo.webp" alt="omacache_logo" width="350" align="center"/>
 <br/>
-<em align="center">by talented designer, <a href="mailto:kdh0178@gmail.com">kdh0178@gmail.com</a></em>
+<em align="center">Logo by a talented designer, <a href="mailto:kdh0178@gmail.com">kdh0178@gmail.com</a></em>
 </p>
 
 A cache decorator factory for NestJS. It remembers the results of controller and service methods in a storage you provide.
@@ -130,7 +130,7 @@ class ConfigService {
 }
 ```
 
-- **Startup.** `CacheModule` runs every persistent method once the application has bootstrapped. The value is always computed anew, also when the storage still holds one from before a deploy.
+- **Startup.** `CacheModule` runs every persistent method once the application has bootstrapped. The value is always computed anew, even when the storage still holds one from before a deploy.
 - **`required: true`.** Startup waits for the fill. If the method throws or the storage fails, startup fails with `Failed to fill required key "config" at startup.` and the original error as `cause`. Use it for values the application must not serve requests without.
 - **`required: false`** (the default). The fill is not waited for. If it fails, that is logged and the first call fills it.
 - **`refreshInterval`.** The value is recomputed on that interval. If a refresh fails, that is logged and the previous value keeps being served. Timers do not keep the process alive and are cleared when the application closes.
@@ -350,7 +350,7 @@ The request is served by the original method and a line is logged through Nest's
 | a fill at startup, not required | filled on the next call | `Failed to fill key "config" at startup. It may be filled on the next call.` |
 | a refill after a bust | filled on the next call | `Failed to refill key "config" after a bust. It may be filled on the next call.` |
 
-While a storage is down the same failure repeats on every call, so repeats of one failure on one key are logged once per 10 seconds, with the number left out. A failed bust is always logged, since it can leave stale data behind.
+While a storage is down the same failure repeats on every call, so repeats of one failure on one key are logged once per 10 seconds; the next line says how many were skipped. A failed bust is always logged, since it can leave stale data behind.
 
 The only storage failure that is not swallowed is a `required` fill at startup.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0
+## 2.0.0 - 2026-12-09
 
 Upgrade guide: [MIGRATION.md](./MIGRATION.md).
 

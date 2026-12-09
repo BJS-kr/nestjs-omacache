@@ -2,17 +2,18 @@
   "compilerOptions": {
     "module": "commonjs",
     "declaration": true,
-    "removeComments": true,
+    "removeComments": false,
     "noLib": false,
     "emitDecoratorMetadata": true,
     "esModuleInterop": true,
     "experimentalDecorators": true,
+    "strict": true,
     "target": "ES2021",
+    "lib": ["ES2022"],
     "sourceMap": false,
     "outDir": "./dist",
-    "rootDir": "./lib",
     "skipLibCheck": true
   },
-  "include": ["lib/**/*", "dist/index.d.ts", "lib/test"],
-  "exclude": ["node_modules", "**/*.spec.ts", "tests"]
+  "include": ["lib/**/*", "examples/**/*"],
+  "exclude": ["node_modules", "dist"]
 }

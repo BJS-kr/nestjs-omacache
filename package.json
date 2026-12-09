@@ -1,9 +1,12 @@
 {
   "name": "nestjs-omacache",
-  "version": "1.1.7",
+  "version": "2.0.0",
   "description": "simple, flexible and powerful cache decorator factory for NestJS",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "engines": {
+    "node": ">=20"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/BJS-kr/nestjs-omacache.git"
@@ -11,28 +14,37 @@
   "directories": {
     "lib": "lib"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "test": "ts-node lib/test/runner.ts",
-    "build": "rimraf dist && tsc"
+    "build": "rimraf dist && tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "redis:up": "docker compose up -d --wait redis",
+    "redis:down": "docker compose down",
+    "test:redis": "REDIS_URL=redis://127.0.0.1:6390 npm test"
   },
   "devDependencies": {
-    "@nestjs/common": "^10.3.9",
-    "@nestjs/core": "^10.3.9",
-    "@nestjs/platform-express": "^10.3.9",
-    "@nestjs/testing": "^10.3.9",
-    "@types/jest": "29.5.12",
-    "@types/node": "20.14.2",
-    "@types/supertest": "6.0.2",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@nestjs/testing": "^12.6.3",
+    "@types/node": "^24.19.4",
+    "@types/supertest": "^7.2.1",
+    "ioredis": "^6.1.1",
+    "redis": "^6.4.0",
     "reflect-metadata": "0.2.2",
-    "rimraf": "5.0.7",
+    "rimraf": "^6.1.4",
     "rxjs": "7.8.1",
-    "supertest": "7.0.0",
+    "supertest": "^7.3.2",
     "ts-node": "^10.9.2",
-    "typescript": "5.4.5"
+    "typescript": "^5.9.3"
   },
   "peerDependencies": {
-    "@nestjs/common": ">=10",
-    "@nestjs/core": ">=10",
+    "@nestjs/common": "^10 || ^11 || ^12",
+    "@nestjs/core": "^10 || ^11 || ^12",
     "reflect-metadata": "^0.2.0"
   },
   "keywords": [
@@ -43,8 +55,8 @@
     "server"
   ],
   "author": "hahajeng1234@gmail.com",
-  "license": "ISC",
+  "license": "MIT",
   "dependencies": {
-    "lru-cache": "^10.2.2"
+    "lru-cache": "^11.5.4"
   }
 }

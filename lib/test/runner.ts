@@ -1,17 +1,20 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { run } from "node:test";
 import { tap } from "node:test/reporters";
 
-let notOk = 0;
+// npm test -- <part of a file name> runs only the matching files
+const only = process.argv.slice(2);
 
-run({ files: ["lib/test/in-memory.e2e.test.ts"] })
+const files = readdirSync(__dirname)
+  .filter((name) => name.endsWith(".test.ts"))
+  .filter((name) => !only.length || only.some((part) => name.includes(part)))
+  .sort()
+  .map((name) => join(__dirname, name));
+
+run({ files, concurrency: 1 })
   .on("test:fail", () => {
-    // test always fails at the end even if all e2e suites pass
-    // so I counted the fail count. if 1, it is normal. if greater than 1, it is fail
-    notOk++;
-    console.warn("not ok count:", notOk);
-    if (notOk > 1) {
-      process.exitCode = 1;
-    }
+    process.exitCode = 1;
   })
   .compose(tap)
   .pipe(process.stdout);

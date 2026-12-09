@@ -1,233 +1,221 @@
-import { SetMetadata } from "@nestjs/common";
-import { EventEmitter } from "events";
-import { CACHE } from "./constants";
-import { CacheKind, CacheOptions, ICacheStorage, INTERNAL_KIND } from "./types";
-import { isBust, isPersistent, isTemporal } from "./guard";
 import "reflect-metadata";
+import { CACHE } from "./constants";
 import { DefaultStorage } from "./default.storage";
+import { CacheEngine } from "./engine";
+import { serializeArgs } from "./serialize";
+import {
+  AsyncMethodDecorator,
+  BustOptions,
+  CacheKind,
+  CacheOptions,
+  ICacheStorage,
+  NoArgsAsyncMethodDecorator,
+  PersistentDefaults,
+  PersistentOptions,
+  TemporalDefaults,
+  TemporalOptions,
+} from "./types";
 
-export const cacheEventEmitter = new EventEmitter();
-export const intervalTimerMap = new Map<string, boolean>();
-export const intervals: NodeJS.Timeout[] = [];
-
-type RootKey = `${string}${typeof ROOT_KEY_SUFFIX}`;
-const ROOT_KEY_SUFFIX = "__ROOT_KEY__" as const;
-
-const makeRootKey = (key: string): RootKey => `${key}${ROOT_KEY_SUFFIX}`;
-export const makeParamBasedCacheKey = (
-  key: string,
-  args: any[],
-  paramIndex: number[] | undefined
-) =>
-  !paramIndex
-    ? key
-    : paramIndex.reduce(
-        (cacheKey, pidx) => `${cacheKey}:${JSON.stringify(args[pidx])}`,
-        key
-      );
-
-const setChildCacheKey = async (
-  storage: ICacheStorage,
-  cacheKey: string,
-  rootKey: RootKey
-) => {
-  if (!(await storage.has(rootKey))) {
-    storage.set(rootKey, { [cacheKey]: 1 });
-    return;
-  }
-  const children = await getChildrenObject(storage, rootKey);
-  if (children[cacheKey]) return;
-  children[cacheKey] = 1;
-  storage.set(rootKey, children);
-};
-
-const deleteChildCacheKey = async (
-  storage: ICacheStorage,
-  cacheKey: string,
-  rootKey: RootKey
-) => {
-  if (await storage.has(rootKey)) {
-    const children = await getChildrenObject(storage, rootKey);
-    delete children[cacheKey];
-    storage.set(rootKey, children);
-  }
-};
-
-const deleteAllChildrenByRootKey = async (
-  storage: ICacheStorage,
-  rootKey: RootKey,
-  originalKey: string
-) => {
-  if (await storage.has(rootKey)) {
-    const children = await getChildrenObject(storage, rootKey);
-    for (const key in children) {
-      storage.delete(key);
-    }
-    storage.delete(rootKey);
-    storage.delete(originalKey);
-  }
-};
-
-const getChildrenObject = async (storage, rootKey) => {
-  if (!rootKey.endsWith(ROOT_KEY_SUFFIX)) {
-    throw new Error("Invalid root key");
-  }
-  try {
-    return await storage.get(rootKey);
-  } catch (e) {
-    throw new Error("cannot parse children object");
-  }
-};
-
-function copyOriginalMetadataToCacheDescriptor(
-  metadataKeys: any[],
-  originalMethod: any,
-  descriptor: PropertyDescriptor
-) {
-  metadataKeys.forEach((key) => {
-    const metadataValue = Reflect.getMetadata(key, originalMethod);
-    Reflect.defineMetadata(key, metadataValue, descriptor.value);
-  });
+/** Left on every wrapped method so that `CacheModule` can find it. */
+export interface CacheMetadata {
+  kind: "temporal" | "persistent" | "bust";
+  key: string;
+  engine: CacheEngine;
 }
 
-export const Cache =
-  (
-    { storage }: { storage: ICacheStorage } = { storage: new DefaultStorage() }
-  ) =>
-  <Kind extends CacheKind>(cacheOptions: CacheOptions<Kind>) => {
-    return (
-      target: any,
-      _propertyKey: string,
-      descriptor: PropertyDescriptor
-    ) => {
-      const originalMethod = descriptor.value;
-      const originalMethodMetadataKeys =
-        Reflect.getMetadataKeys(originalMethod);
-      const { key } = cacheOptions;
+type Method = (this: unknown, ...args: any[]) => unknown;
 
-      if (isPersistent(cacheOptions)) {
-        const { refreshIntervalSec } = cacheOptions;
+/**
+ * Replaces the method on the descriptor with `build(original)`. Metadata that
+ * other decorators already put on the original is carried over, so the order
+ * of decorators on a method does not matter.
+ */
+const wrap = (
+  descriptor: PropertyDescriptor,
+  metadata: CacheMetadata,
+  build: (original: Method) => Method
+): PropertyDescriptor => {
+  const original: Method = descriptor.value;
+  const wrapper = build(original);
 
-        Reflect.defineMetadata(key, INTERNAL_KIND.PERSISTENT, target);
+  for (const metadataKey of Reflect.getMetadataKeys(original)) {
+    Reflect.defineMetadata(metadataKey, Reflect.getMetadata(metadataKey, original), wrapper);
+  }
+  Object.defineProperty(wrapper, "name", { value: original.name, configurable: true });
+  Reflect.defineMetadata(CACHE, metadata, wrapper);
 
-        descriptor.value = async function () {
-          if (arguments.length)
-            throw new Error("arguments are not supported for persistent cache");
+  descriptor.value = wrapper;
+  return descriptor;
+};
 
-          if (await storage.has(key)) return storage.get(key);
+const isUsableTtl = (ttl: unknown): ttl is number =>
+  typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0;
 
-          const result = await originalMethod.call(this);
-          storage.set(key, result);
+/** Above this a Node timer fires every millisecond instead. */
+const LONGEST_TIMER = 2 ** 31 - 1;
 
-          if (refreshIntervalSec && !intervalTimerMap.has(key)) {
-            const interval = setInterval(() => {
-              const result = originalMethod.call(this);
+const ownerOf = (target: object, propertyKey: string | symbol): string => {
+  const owner = typeof target === "function" ? target : target.constructor;
+  return `${owner.name}.${String(propertyKey)}`;
+};
 
-              result instanceof Promise
-                ? result.then((result) => {
-                    storage.set(key, result);
-                  })
-                : storage.set(key, result);
-            }, refreshIntervalSec * 1000);
+export interface CacheBuilders {
+  /**
+   * Builds the decorator for temporal caches: entries are kept for `ttl`
+   * milliseconds. `defaults.ttl` applies to every decorator that does not
+   * give its own.
+   */
+  temporal<D extends TemporalDefaults = {}>(
+    defaults?: D
+  ): (options: TemporalOptions<D>) => AsyncMethodDecorator;
 
-            intervals.push(interval);
-            intervalTimerMap.set(key, true);
+  /**
+   * Builds the decorator for persistent caches: one value per key, kept until
+   * it is refreshed or busted. `defaults.required` applies to every decorator
+   * that does not give its own.
+   */
+  persistent(
+    defaults?: PersistentDefaults
+  ): (options: PersistentOptions) => NoArgsAsyncMethodDecorator;
+
+  /**
+   * Builds the decorator for methods that change the data behind a cache.
+   * The entries are busted after the method has finished, whether it
+   * returned or threw, and the bust is complete when the call returns.
+   */
+  bust(): (options: BustOptions) => AsyncMethodDecorator;
+}
+
+export interface CacheFactory extends CacheBuilders {
+  /**
+   * The 1.x form, with the kind among the options.
+   *
+   * @deprecated Build a decorator per kind instead: `cache.temporal()`,
+   * `cache.persistent()`, `cache.bust()`. This form is removed in 3.0.
+   */
+  <Kind extends CacheKind>(
+    options: CacheOptions<Kind>
+  ): (target: any, propertyKey: string, descriptor: PropertyDescriptor) => PropertyDescriptor;
+}
+
+type LooseDecorator = (
+  target: object,
+  propertyKey: string | symbol,
+  descriptor: PropertyDescriptor
+) => void;
+
+/**
+ * Creates the cache decorators for one storage. Without a storage, an
+ * in-memory `DefaultStorage` is used.
+ */
+export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
+  const engine = CacheEngine.for(config?.storage ?? new DefaultStorage());
+
+  const builders: CacheBuilders = {
+    temporal: (defaults) => (options) => {
+      const { key, paramIndex } = options;
+      const ttl = options.ttl ?? defaults?.ttl;
+      if (!isUsableTtl(ttl)) {
+        throw new Error(
+          `Temporal cache "${key}" needs a ttl: a positive number of milliseconds, given on the decorator or as a default of temporal().`
+        );
+      }
+
+      return (_target, _propertyKey, descriptor) => {
+        wrap(descriptor, { kind: "temporal", key, engine }, (original) =>
+          async function (this: unknown, ...args: unknown[]) {
+            const argsText = serializeArgs(key, args, paramIndex);
+            return engine.read(key, argsText, ttl, () => original.apply(this, args));
           }
+        );
+      };
+    },
 
-          return result;
-        };
+    persistent: (defaults) => (options) => {
+      const { key, refreshInterval } = options;
+      const required = options.required ?? defaults?.required ?? false;
+      if (
+        refreshInterval !== undefined &&
+        !(isUsableTtl(refreshInterval) && refreshInterval <= LONGEST_TIMER)
+      ) {
+        throw new Error(
+          `Persistent cache "${key}" has an unusable refreshInterval: it must be a positive number of milliseconds, at most ${LONGEST_TIMER} (about 24 days).`
+        );
+      }
 
-        cacheEventEmitter.once(key, (instance) => {
-          descriptor.value.call(instance);
+      return (target, propertyKey, descriptor) => {
+        wrap(descriptor, { kind: "persistent", key, engine }, (original) => {
+          engine.declarePersistent({
+            key,
+            required,
+            refreshInterval,
+            owner: ownerOf(target, propertyKey),
+            original: original as () => Promise<unknown>,
+          });
 
-          cacheEventEmitter.on(
-            `__${INTERNAL_KIND.PERSISTENT}=>${key}__`,
-            () => {
-              descriptor.value.call(instance);
-            }
-          );
+          return async function (this: unknown, ...args: unknown[]) {
+            if (args.length) throw new Error("arguments are not supported for persistent cache");
+            return engine.readPersistent(key, this as object);
+          };
         });
-      }
+      };
+    },
 
-      if (isTemporal(cacheOptions)) {
-        const { ttl, paramIndex } = cacheOptions;
+    bust: () => (options) => {
+      const targets = [options, ...(options.addition ?? [])];
 
-        Reflect.defineMetadata(key, INTERNAL_KIND.TEMPORAL, target);
+      return (_target, _propertyKey, descriptor) => {
+        wrap(descriptor, { kind: "bust", key: options.key, engine }, (original) =>
+          async function (this: unknown, ...args: unknown[]) {
+            // Before the original runs: an argument that cannot be identified
+            // must not surface after the write has happened.
+            const busts = targets.map(({ key, paramIndex, bustAllChildren }) => ({
+              key,
+              all: !!bustAllChildren,
+              argsText: bustAllChildren ? "" : serializeArgs(key, args, paramIndex),
+            }));
 
-        descriptor.value = async function (...args: any[]) {
-          const cacheKey = makeParamBasedCacheKey(key, args, paramIndex);
-          const rootKey = makeRootKey(key);
-          if (paramIndex?.length) {
-            setChildCacheKey(storage, cacheKey, rootKey);
-          }
-
-          if (await storage.has(cacheKey)) return storage.get(cacheKey);
-
-          const result = await originalMethod.apply(this, args);
-
-          storage.set(cacheKey, result, ttl);
-
-          return result;
-        };
-      }
-
-      if (isBust(cacheOptions)) {
-        descriptor.value = async function (...args: any[]) {
-          const { paramIndex, bustAllChildren, addition } = cacheOptions;
-          const rootKey = makeRootKey(key);
-          if (bustAllChildren && (await storage.has(rootKey))) {
-            deleteAllChildrenByRootKey(storage, rootKey, key);
-          } else {
-            const cacheKey = makeParamBasedCacheKey(key, args, paramIndex);
-
-            await storage.delete(cacheKey);
-            if (await storage.has(rootKey)) {
-              deleteChildCacheKey(storage, cacheKey, rootKey);
+            try {
+              return await original.apply(this, args);
+            } finally {
+              await Promise.all(busts.map((bust) => engine.bust(bust)));
             }
           }
+        );
+      };
+    },
+  };
 
-          for (const additionalBusting of addition || []) {
-            const additionalRootKey = makeRootKey(additionalBusting.key);
-            if (
-              additionalBusting.bustAllChildren &&
-              (await storage.has(additionalRootKey))
-            ) {
-              deleteAllChildrenByRootKey(
-                storage,
-                additionalRootKey,
-                additionalBusting.key
-              );
-            } else {
-              const cacheKey = makeParamBasedCacheKey(
-                additionalBusting.key,
-                args,
-                additionalBusting.paramIndex
-              );
-              storage.delete(cacheKey);
-
-              if (await storage.has(additionalRootKey)) {
-                deleteChildCacheKey(storage, cacheKey, additionalRootKey);
-              }
-            }
-          }
-
-          const result = await originalMethod.apply(this, args);
-
-          if (Reflect.getMetadata(key, target) === INTERNAL_KIND.PERSISTENT) {
-            cacheEventEmitter.emit(`__${INTERNAL_KIND.PERSISTENT}=>${key}__`);
-          }
-
-          return result;
-        };
+  const byKind = (options: CacheOptions<CacheKind>): LooseDecorator => {
+    switch (options.kind) {
+      case "temporal": {
+        const { key, ttl, paramIndex } = options as CacheOptions<"temporal">;
+        return builders.temporal()({ key, ttl, paramIndex }) as LooseDecorator;
       }
-      copyOriginalMetadataToCacheDescriptor(
-        originalMethodMetadataKeys,
-        originalMethod,
-        descriptor
-      );
+      case "persistent": {
+        const { key, refreshIntervalSec } = options as CacheOptions<"persistent">;
+        // 1.x did not refresh when the interval was 0 or left out
+        const refreshInterval = refreshIntervalSec ? refreshIntervalSec * 1000 : undefined;
+        return builders.persistent()({ key, refreshInterval }) as LooseDecorator;
+      }
+      case "bust": {
+        const { key, paramIndex, bustAllChildren, addition } = options as CacheOptions<"bust">;
+        return builders.bust()({ key, paramIndex, bustAllChildren, addition }) as LooseDecorator;
+      }
+      default:
+        throw new Error(
+          `Unknown cache kind "${String((options as { kind: unknown }).kind)}" for key "${options.key}".`
+        );
+    }
+  };
 
-      SetMetadata(CACHE, cacheOptions)(descriptor.value);
-
+  const deprecated = <Kind extends CacheKind>(options: CacheOptions<Kind>) => {
+    const decorate = byKind(options);
+    return (target: any, propertyKey: string, descriptor: PropertyDescriptor) => {
+      decorate(target, propertyKey, descriptor);
       return descriptor;
     };
   };
+
+  return Object.assign(deprecated, builders);
+};

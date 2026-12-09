@@ -68,7 +68,7 @@ const deleteAllChildrenByRootKey = async (
   }
 };
 
-const getChildrenObject = async (storage, rootKey) => {
+const getChildrenObject = async (storage: ICacheStorage, rootKey: string) => {
   if (!rootKey.endsWith(ROOT_KEY_SUFFIX)) {
     throw new Error("Invalid root key");
   }

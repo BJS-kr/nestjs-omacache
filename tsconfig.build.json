@@ -1,4 +1,8 @@
 {
   "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./lib"
+  },
+  "include": ["lib/**/*"],
   "exclude": ["node_modules", "dist", "lib/test"]
 }

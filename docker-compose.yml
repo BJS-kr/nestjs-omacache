@@ -1,0 +1,11 @@
+# Redis for the test suite: npm run redis:up && npm run test:redis
+services:
+  redis:
+    image: redis:8
+    ports:
+      - "6390:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

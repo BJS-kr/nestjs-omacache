@@ -6,6 +6,8 @@ import { serializeArgs } from "./serialize";
 import {
   AsyncMethodDecorator,
   BustOptions,
+  CacheKind,
+  CacheOptions,
   ICacheStorage,
   NoArgsAsyncMethodDecorator,
   PersistentDefaults,
@@ -57,7 +59,7 @@ const ownerOf = (target: object, propertyKey: string | symbol): string => {
   return `${owner.name}.${String(propertyKey)}`;
 };
 
-export interface CacheFactory {
+export interface CacheBuilders {
   /**
    * Builds the decorator for temporal caches: entries are kept for `ttl`
    * milliseconds. `defaults.ttl` applies to every decorator that does not
@@ -84,6 +86,24 @@ export interface CacheFactory {
   bust(): (options: BustOptions) => AsyncMethodDecorator;
 }
 
+export interface CacheFactory extends CacheBuilders {
+  /**
+   * The 1.x form, with the kind among the options.
+   *
+   * @deprecated Build a decorator per kind instead: `cache.temporal()`,
+   * `cache.persistent()`, `cache.bust()`. This form is removed in 3.0.
+   */
+  <Kind extends CacheKind>(
+    options: CacheOptions<Kind>
+  ): (target: any, propertyKey: string, descriptor: PropertyDescriptor) => PropertyDescriptor;
+}
+
+type LooseDecorator = (
+  target: object,
+  propertyKey: string | symbol,
+  descriptor: PropertyDescriptor
+) => void;
+
 /**
  * Creates the cache decorators for one storage. Without a storage, an
  * in-memory `DefaultStorage` is used.
@@ -91,7 +111,7 @@ export interface CacheFactory {
 export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
   const engine = CacheEngine.for(config?.storage ?? new DefaultStorage());
 
-  return {
+  const builders: CacheBuilders = {
     temporal: (defaults) => (options) => {
       const { key, paramIndex } = options;
       const ttl = options.ttl ?? defaults?.ttl;
@@ -165,4 +185,37 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
       };
     },
   };
+
+  const byKind = (options: CacheOptions<CacheKind>): LooseDecorator => {
+    switch (options.kind) {
+      case "temporal": {
+        const { key, ttl, paramIndex } = options as CacheOptions<"temporal">;
+        return builders.temporal()({ key, ttl, paramIndex }) as LooseDecorator;
+      }
+      case "persistent": {
+        const { key, refreshIntervalSec } = options as CacheOptions<"persistent">;
+        // 1.x did not refresh when the interval was 0 or left out
+        const refreshInterval = refreshIntervalSec ? refreshIntervalSec * 1000 : undefined;
+        return builders.persistent()({ key, refreshInterval }) as LooseDecorator;
+      }
+      case "bust": {
+        const { key, paramIndex, bustAllChildren, addition } = options as CacheOptions<"bust">;
+        return builders.bust()({ key, paramIndex, bustAllChildren, addition }) as LooseDecorator;
+      }
+      default:
+        throw new Error(
+          `Unknown cache kind "${String((options as { kind: unknown }).kind)}" for key "${options.key}".`
+        );
+    }
+  };
+
+  const deprecated = <Kind extends CacheKind>(options: CacheOptions<Kind>) => {
+    const decorate = byKind(options);
+    return (target: any, propertyKey: string, descriptor: PropertyDescriptor) => {
+      decorate(target, propertyKey, descriptor);
+      return descriptor;
+    };
+  };
+
+  return Object.assign(deprecated, builders);
 };

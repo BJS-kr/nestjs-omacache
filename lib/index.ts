@@ -1,4 +1,5 @@
+export { Cache } from "./cache";
 export { CacheModule } from "./cache.module";
-export { Cache } from "./cache.legacy";
-export { ICacheStorage } from "./types";
+export { DefaultStorage } from "./default.storage";
 export * from "./time.constants";
+export type { BustOptions, ICacheStorage, PersistentOptions, TemporalOptions } from "./types";

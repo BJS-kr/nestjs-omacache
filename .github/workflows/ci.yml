@@ -44,4 +44,6 @@ jobs:
           @nestjs/testing@^${{ matrix.nest }}
       - run: npm run typecheck
       - run: npm run build
+      - name: Declarations keep their doc comments
+        run: grep -q "@deprecated" dist/cache.d.ts
       - run: npm test

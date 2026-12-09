@@ -1,3 +1,4 @@
+// The options of the deprecated `cache({ kind, ... })` form, as in 1.x.
 type CacheOptionSchema = {
   temporal: { ttl: number; paramIndex?: number[] };
   persistent: {
@@ -6,20 +7,16 @@ type CacheOptionSchema = {
   bust: {
     paramIndex?: number[];
     bustAllChildren?: boolean;
-    addition?: Omit<CacheOptions<"bust">, "additon" | "kind">[];
+    addition?: Omit<CacheOptions<"bust">, "addition" | "kind">[];
   };
 };
 
-export const enum INTERNAL_KIND {
-  PERSISTENT = 0,
-  TEMPORAL = 1,
-  BUST = 2,
-}
 export type CacheKind = "persistent" | "temporal" | "bust";
 export type CacheOptions<Kind extends CacheKind> = CacheOptionSchema[Kind] & {
   key: string;
   kind: Kind;
 };
+
 /**
  * What a storage has to do. Each method may return a promise.
  *

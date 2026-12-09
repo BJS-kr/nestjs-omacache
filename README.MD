@@ -136,6 +136,7 @@ class ConfigService {
 - **`refreshInterval`.** The value is recomputed on that interval. If a refresh fails, that is logged and the previous value keeps being served. Timers do not keep the process alive and are cleared when the application closes.
 - A persistent key can be declared once per storage. A second declaration throws when the class is defined.
 - A required key on a request-scoped or transient provider fails startup: there is no instance to fill it from.
+- Providers of a lazy-loaded module are not known at startup. Their persistent caches are filled on the first call, and `required` is not enforced for them.
 
 ### Cache busting
 
@@ -216,8 +217,8 @@ The arguments selected by `paramIndex` are written as text, and that text is par
 
 - Two calls share an entry exactly when those arguments are equal by value. Property order in objects does not matter; `{ page: 1, q: undefined }` and `{ page: 1 }` are the same.
 - `Date`, `Map`, `Set`, `BigInt`, `NaN`, `undefined`, typed arrays and anything with a `toJSON` (a Mongo `ObjectId`, a `Buffer`) are told apart correctly. `"1"` and `1` are different entries.
-- An argument that cannot be identified throws a `TypeError` naming the key and the position: a function, a symbol, a circular structure, or a built-in such as `Error` or `Promise`. For a bust this is checked before the method runs.
-- A class that keeps all its state in `#private` fields looks empty. Give it a `toJSON` if you use it as an argument.
+- An argument that cannot be identified throws a `TypeError` naming the key and the position. That is a function, a symbol or a circular structure anywhere inside the argument, and a built-in that keeps its state out of its properties: `Error`, `Promise`, `Headers`, `Blob`, `Request` and the like. For a bust this is checked before the method runs.
+- A class of your own that keeps all its state in `#private` fields looks empty, and so do all its instances. Give it a `toJSON` if you use it as an argument.
 
 > **Per-user data.** A cache does not know who is asking. If a method returns data that depends on the user, something that identifies the user **must** be among the arguments in `paramIndex`; otherwise the first user's result is served to everyone.
 
@@ -234,6 +235,7 @@ export interface ICacheStorage {
 ```
 
 - It must give back what was stored, at least as well as a JSON round trip does.
+- Calls must take effect in the order they were made. A result is stored without being waited for, and a bust of the same entry can follow at once: a client that may reorder commands (a connection pool, an HTTP API) could apply the delete first and leave the old result in place until its `ttl`. One connection, as in the examples below, keeps the order.
 - **Every call must settle in a time your application can afford.** The library treats a storage call that throws or rejects as a cache miss, but it puts no deadline of its own on a call: one that never settles stalls the request waiting on it. Give your client a command timeout and turn off its offline queue, as the examples below do.
 
 ### In memory
@@ -343,6 +345,7 @@ The request is served by the original method and a line is logged through Nest's
 | reading | the method runs; its result is not stored | `Failed to read key "user" from the storage. The original method was called instead.` |
 | storing | the result is returned normally | `Failed to store an entry of key "user". The next call may run the original method again.` |
 | a bust | the write's result is returned normally | `Failed to bust key "user". Its entries may be served stale until their ttl ends.` |
+| a bust of a persistent key | the write's result is returned normally; the refill is still tried | `Failed to bust key "config". Its entries may be served stale until it is refreshed or busted again.` |
 | a refresh | the previous value is kept | `Failed to refresh key "config". The previous value is still served.` |
 | a fill at startup, not required | filled on the next call | `Failed to fill key "config" at startup. It may be filled on the next call.` |
 | a refill after a bust | filled on the next call | `Failed to refill key "config" after a bust. It may be filled on the next call.` |
@@ -351,13 +354,16 @@ While a storage is down the same failure repeats on every call, so repeats of on
 
 The only storage failure that is not swallowed is a `required` fill at startup.
 
+One more line is a warning, not a failure: `Key "config" is required, but CacheModule is not imported. It was not filled at startup.` It is logged once, on the first call of a `required` key in a process that has no `CacheModule`.
+
 ## Limits
 
 - **Results from a serializing storage are JSON.** A `Date` comes back as a string, a class instance as a plain object, a `Map` as `{}`. Return plain data from cached methods, or convert in your storage.
 - **The default storage hands out the same object every time.** Mutating a cached result mutates the cache.
-- **Sharing one execution and waiting for a refill happen per process.** Two instances of your application that miss at the same moment each run the method once.
-- **Busting a single entry across processes.** Deleting one entry cannot stop another process from storing a value it began computing before the bust; that value lives at most one `ttl`. Busting a whole key (`bustAllChildren`) and busting a persistent key do not have this gap, as long as the process that busts a persistent key also declares it (the same application code, as with several instances of one service).
-- **Stored results are returned without being waited for.** The call that computed a result returns before the storage has confirmed it.
+- **Sharing one execution and waiting for a refill happen per process.** Two instances of your application that miss at the same moment each run the method once. A call that joins a computation its own process began before another process's bust receives that result once; it is never stored.
+- **Busting a single entry across processes.** Deleting one entry cannot stop another process from storing a value it began computing before the bust; that value lives at most one `ttl`. Busting a whole key (`bustAllChildren`) and busting a persistent key do not have this gap.
+- **Busting a persistent key from an application that does not declare it.** That process cannot know the key is persistent, so it deletes the entry instead of starting a new generation. A fill under way in a declaring process at that moment can store the old value, and a persistent value has no `ttl`: it stays until the next refresh or bust. Instances of one application all declare the same keys, so this only concerns a second application on the same storage. There, bust the key with `bustAllChildren: true`.
+- **Storing is not waited for.** The call that computed a result returns it before the storage has confirmed the store.
 - **`refreshInterval` is at most 2,147,483,647 ms** (about 24 days), the longest a Node.js timer can be.
 - **Decorators are the legacy TypeScript ones** (`experimentalDecorators`), like NestJS's own.
 

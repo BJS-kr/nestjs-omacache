@@ -10,7 +10,8 @@ Upgrade guide: [MIGRATION.md](./MIGRATION.md).
 - A bust runs after the decorated method has finished, not before it.
 - Values are stored under new names (`omacache:e:…`, `omacache:g:…`). Values written by 1.x are not read.
 - Persistent caches are filled on `onApplicationBootstrap` and always computed anew at startup.
-- A temporal `ttl` that is not a positive finite number, a second declaration of a persistent key on one storage, and an unknown `kind` throw when the class is defined.
+- A temporal `ttl` that is not a positive finite number, a refresh interval that is not positive or exceeds 2,147,483,647 ms, a second declaration of a persistent key on one storage, and an unknown `kind` throw when the class is defined.
+- An argument selected by `paramIndex` that cannot be identified (a function, a symbol or a circular structure anywhere inside it, or a built-in such as `Error`, `Promise` or `Headers`) throws a `TypeError` when the method is called.
 - Node.js 20 or later.
 
 ### Added

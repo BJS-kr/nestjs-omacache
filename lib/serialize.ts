@@ -16,6 +16,10 @@ const UNIDENTIFIABLE: Function[] = [
 
 class Unidentifiable extends Error {}
 
+const tagOf = (object: object): string => Object.prototype.toString.call(object).slice(8, -1);
+
+const BOXED: ReadonlySet<string> = new Set(["Number", "String", "Boolean", "BigInt", "Symbol"]);
+
 const canonical = (value: unknown, ancestors: object[]): string => {
   switch (typeof value) {
     case "string":
@@ -51,6 +55,9 @@ const canonical = (value: unknown, ancestors: object[]): string => {
     if (object instanceof type) throw new Unidentifiable(`a ${type.name}`);
   }
 
+  const tag = tagOf(object);
+  if (BOXED.has(tag)) return canonical((object as { valueOf(): unknown }).valueOf(), ancestors);
+
   const inside = [...ancestors, object];
   const each = (item: unknown) => canonical(item, inside);
 
@@ -77,7 +84,14 @@ const canonical = (value: unknown, ancestors: object[]): string => {
   }
 
   const record = object as Record<string, unknown>;
-  const properties = Object.keys(record)
+  const names = Object.keys(record);
+
+  // A built-in that keeps its state out of its properties (Headers, Blob,
+  // Request...) would look like every other one of its kind. An instance of
+  // a user's class with no field set is a legitimate argument and stays.
+  if (!names.length && tag !== "Object") throw new Unidentifiable(`a ${tag}`);
+
+  const properties = names
     .filter((name) => record[name] !== undefined)
     .sort()
     .map((name) => `${JSON.stringify(name)}:${each(record[name])}`);

@@ -70,8 +70,15 @@ const nodeRedis: ClientKind = {
   },
 };
 
+/** The data behind the caches: users change with `version`, the config with `settings`. */
+interface Db {
+  version: number;
+  settings: number;
+}
+const emptyDb = (): Db => ({ version: 0, settings: 0 });
+
 /** The application code of one process: the same classes on its own connection. */
-const process_ = (storage: ICacheStorage, db: { version: number }) => {
+const process_ = (storage: ICacheStorage, db: Db) => {
   const cache = Cache({ storage });
   const Temporal = cache.temporal({ ttl: MINUTE });
   const Persistent = cache.persistent();
@@ -102,12 +109,12 @@ const process_ = (storage: ICacheStorage, db: { version: number }) => {
     @Persistent({ key: "config" })
     async config() {
       this.calls++;
-      return `config@${db.version}`;
+      return `config@${db.settings}`;
     }
 
     @Bust({ key: "config" })
     async reconfigure() {
-      db.version++;
+      db.settings++;
     }
   }
 
@@ -137,7 +144,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
     });
 
     /** A process with its own connection, sharing `db` and the Redis database. */
-    const start = async (db: { version: number }) => {
+    const start = async (db: Db) => {
       const connection = await kind.connect();
       const started = process_(connection.storage, db);
       cleanups.push(() => connection.close(), started.release);
@@ -159,7 +166,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
     };
 
     it("lets one process see another's bust of a single entry", async () => {
-      const db = { version: 0 };
+      const db = emptyDb();
       const a = await start(db);
       const b = await start(db);
       equal(await a.service.user(1), "1@0");
@@ -176,7 +183,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
     });
 
     it("lets one process see another's bust of a whole key", async () => {
-      const db = { version: 0 };
+      const db = emptyDb();
       const a = await start(db);
       const b = await start(db);
       equal(await a.service.user(1), "1@0");
@@ -192,7 +199,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
     });
 
     it("does not serve a value one process computed across another's whole-key bust", async () => {
-      const db = { version: 0 };
+      const db = emptyDb();
       const a = await start(db);
       const b = await start(db);
       const release = deferred();
@@ -220,7 +227,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
     });
 
     it("lets one process see another's bust of a persistent key", async () => {
-      const db = { version: 0 };
+      const db = emptyDb();
       const a = await start(db);
       const b = await start(db);
       equal(await a.service.config(), "config@0");
@@ -235,7 +242,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
     });
 
     it("recomputes a persistent key busted by a process that does not declare it", async () => {
-      const db = { version: 0 };
+      const db = emptyDb();
       const a = await start(db);
       const other = await kind.connect();
       cleanups.push(() => other.close());
@@ -243,7 +250,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
       class Admin {
         @Bust({ key: "config" })
         async reconfigure() {
-          db.version++;
+          db.settings++;
         }
       }
       equal(await a.service.config(), "config@0");
@@ -259,32 +266,46 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
       equal(a.service.calls, 2);
     });
 
-    it("ends a storm of reads and whole-key busts from two processes with every entry current", async () => {
-      const db = { version: 0 };
+    it("ends a storm of reads and busts from two processes with every entry current", async () => {
+      const db = emptyDb();
       const processes = [await start(db), await start(db)];
-      let seed = 42;
+      const picked = [0, 0];
+      let state = 42;
       const random = (below: number) => {
-        seed = (seed * 1103515245 + 12345) % 2 ** 31;
-        return seed % below;
+        state = (state + 0x6d2b79f5) | 0;
+        let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+        return ((mixed ^ (mixed >>> 14)) >>> 0) % below;
+      };
+      const any = () => {
+        const index = random(2);
+        picked[index]++;
+        return processes[index].service;
       };
 
       const work: Promise<unknown>[] = [];
       for (let i = 0; i < 300; i++) {
-        work.push(processes[random(2)].service.user(random(20)));
-        if (i % 10 === 9) work.push(processes[random(2)].service.renameAll());
+        work.push(any().user(random(20)));
+        if (i % 3 === 0) work.push(any().config());
+        if (i % 10 === 9) work.push(any().renameAll());
+        if (i % 30 === 29) work.push(any().reconfigure());
         if (i % 25 === 24) await sleep(random(4));
       }
       await Promise.all(work);
+      await sleep(100); // refills after the last busts
 
+      ok(picked[0] > 100 && picked[1] > 100, `work was split ${picked[0]} / ${picked[1]}`);
       equal(db.version, 30);
+      equal(db.settings, 10);
       for (const { service } of processes) {
         for (let id = 0; id < 20; id++) equal(await service.user(id), `${id}@30`);
+        equal(await service.config(), "config@10");
       }
       deepEqual(logs.errors, []);
     });
 
     it("answers from the original method while the server does not answer", async () => {
-      const db = { version: 0 };
+      const db = emptyDb();
       const { service } = await start(db);
       equal(await service.user(1), "1@0");
 
@@ -311,7 +332,7 @@ for (const kind of redisUrl ? [ioredis, nodeRedis] : []) {
     });
 
     it("answers from the original method while the connection is gone, and caches again once it is back", async () => {
-      const db = { version: 0 };
+      const db = emptyDb();
       const { service, connection } = await start(db);
       equal(await service.user(1), "1@0");
       await stored("user", 1);

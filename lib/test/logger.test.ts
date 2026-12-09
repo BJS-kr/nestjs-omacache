@@ -84,6 +84,16 @@ describe("FailureLog", () => {
     ]);
   });
 
+  it("words a single left-out failure in the singular", () => {
+    log.report("read", "user", new Error("1"));
+    now += 3_000;
+    log.report("read", "user", new Error("2"));
+    now += 7_001;
+    log.report("read", "user", new Error("3"));
+
+    equal(logs.errors[1], `${failureMessage("read", "user")} (1 similar failure was not logged.)`);
+  });
+
   it("does not mention left-out failures when there were none", () => {
     log.report("read", "user", new Error("1"));
     now += 10_001;

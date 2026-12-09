@@ -221,6 +221,58 @@ describe("CacheModule", () => {
     });
   });
 
+  it("fails startup for a required key on a transient provider", async () => {
+    const Persistent = Cache().persistent();
+    @Injectable({ scope: Scope.TRANSIENT })
+    class PerInjectionService {
+      @Persistent({ key: "config", required: true })
+      async load() {
+        return "value";
+      }
+    }
+    const app = await create({ providers: [PerInjectionService] });
+
+    await rejects(app.init(), {
+      message:
+        'Key "config" is required, but its provider is not statically scoped. It cannot be filled at startup.',
+    });
+  });
+
+  it("does not fill from the placeholder Nest keeps for a transient provider", async () => {
+    const Persistent = Cache().persistent();
+    @Injectable()
+    class Db {
+      async load() {
+        return "value";
+      }
+    }
+    @Injectable({ scope: Scope.TRANSIENT })
+    class PerInjectionService {
+      constructor(private readonly db: Db) {}
+      @Persistent({ key: "config", refreshInterval: 40 })
+      async load() {
+        return this.db.load();
+      }
+    }
+    @Controller()
+    class Routes {
+      constructor(private readonly service: PerInjectionService) {}
+      @Get("config")
+      get() {
+        return this.service.load();
+      }
+    }
+    const app = await create({ controllers: [Routes], providers: [Db, PerInjectionService] });
+
+    await app.init();
+    await sleep(100);
+    deepEqual(logs.errors, []);
+
+    equal((await request(app.getHttpServer()).get("/config").expect(200)).text, "value");
+    await sleep(100); // refreshes now run on the real instance
+    deepEqual(logs.errors, []);
+  });
+
   it("does not warn about a missing module when a required key is read before bootstrap", async () => {
     const Persistent = Cache().persistent({ required: true });
     @Injectable()

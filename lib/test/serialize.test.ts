@@ -1,5 +1,5 @@
 import { describe, it } from "node:test";
-import { equal, notEqual, throws, match } from "node:assert/strict";
+import { equal, notEqual, ok, throws, match } from "node:assert/strict";
 import { entryKey, serializeArgs, tokenKey } from "../serialize";
 
 const one = (value: unknown) => serializeArgs("k", [value], [0]);
@@ -136,5 +136,56 @@ describe("storage keys", () => {
   it("builds the entry key from the key and the argument text", () => {
     equal(entryKey("user", ""), "omacache:e:user");
     equal(entryKey("user", '["1"]'), 'omacache:e:user:["1"]');
+  });
+});
+
+describe("arguments whose state is not in their properties", () => {
+  const text = (value: unknown) => serializeArgs("k", [value], [0]);
+
+  it("reads a boxed primitive as the primitive", () => {
+    equal(text(new Number(1)), text(1));
+    equal(text(new String("a")), text("a"));
+    equal(text(new Boolean(false)), text(false));
+    equal(text(Object(10n)), text(10n));
+    ok(text(new Number(1)) !== text(new Number(2)));
+  });
+
+  it("refuses built-ins that would all look empty, naming the key and the position", () => {
+    const lookEmpty: [string, unknown][] = [
+      ["Headers", new Headers({ authorization: "Bearer a" })],
+      ["Blob", new Blob(["a"])],
+      ["FormData", new FormData()],
+      ["Request", new Request("http://localhost/a")],
+      ["Response", new Response("a")],
+      ["AbortController", new AbortController()],
+    ];
+    for (const [name, value] of lookEmpty) {
+      throws(
+        () => serializeArgs("user", ["first", value], [1]),
+        (error: Error) =>
+          error instanceof TypeError &&
+          error.message.includes('argument 1 of key "user"') &&
+          error.message.includes(name),
+        name
+      );
+    }
+  });
+
+  it("still accepts an instance of a user class with no field set", () => {
+    class Query {
+      page?: number;
+    }
+    equal(text(new Query()), text({}));
+  });
+
+  it("reads an object with a tag of its own from its properties", () => {
+    class Tagged {
+      constructor(readonly id: number) {}
+      get [Symbol.toStringTag]() {
+        return "Tagged";
+      }
+    }
+    equal(text(new Tagged(1)), text({ id: 1 }));
+    ok(text(new Tagged(1)) !== text(new Tagged(2)));
   });
 });

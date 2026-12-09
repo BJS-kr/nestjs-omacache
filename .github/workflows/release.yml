@@ -18,6 +18,19 @@ jobs:
       contents: read
       # lets npm authenticate through Trusted Publishing (OIDC) and attach provenance
       id-token: write
+    # the suite refuses to run in CI without a Redis to test the storages on
+    services:
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

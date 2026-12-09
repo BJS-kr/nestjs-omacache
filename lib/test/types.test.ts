@@ -3,7 +3,17 @@
 // error, and every other line fails it when it becomes one.
 import { it } from "node:test";
 import { Cache, DAY, DefaultStorage, ICacheStorage, MINUTE } from "..";
-import type { BustOptions, PersistentOptions, TemporalOptions } from "..";
+import type {
+  AsyncMethodDecorator,
+  BustOptions,
+  BustTarget,
+  CacheFactory,
+  NoArgsAsyncMethodDecorator,
+  PersistentDefaults,
+  PersistentOptions,
+  TemporalDefaults,
+  TemporalOptions,
+} from "..";
 
 export const neverCalled = () => {
   const cache = Cache({ storage: new DefaultStorage() });
@@ -125,7 +135,28 @@ export const neverCalled = () => {
   const persistentOptions: PersistentOptions = { key: "p" };
   const bustOptions: BustOptions = { key: "o" };
 
-  return { Allowed, Refused, Deprecated, temporalOptions, persistentOptions, bustOptions };
+  // What an application's own declarations name when it exports its decorators.
+  const factory: CacheFactory = cache;
+  const temporalDefaults: TemporalDefaults = { ttl: MINUTE };
+  const persistentDefaults: PersistentDefaults = { required: true };
+  const bustTarget: BustTarget = { key: "o" };
+  const temporal: (options: TemporalOptions) => AsyncMethodDecorator = Temporal;
+  const persistent: (options: PersistentOptions) => NoArgsAsyncMethodDecorator = Persistent;
+
+  return {
+    Allowed,
+    Refused,
+    Deprecated,
+    temporalOptions,
+    persistentOptions,
+    bustOptions,
+    factory,
+    temporalDefaults,
+    persistentDefaults,
+    bustTarget,
+    temporal,
+    persistent,
+  };
 };
 
 it("type constraints hold (checked by the compiler when this file is loaded)", () => {});

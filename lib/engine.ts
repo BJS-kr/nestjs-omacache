@@ -93,13 +93,14 @@ export class CacheEngine {
     key: string,
     argsText: string,
     ttl: number | undefined,
-    compute: () => T | Promise<T>
+    compute: () => T | Promise<T>,
+    pending?: () => Promise<unknown> | undefined
   ): Promise<T> {
     const flying = this.flights.get(key)?.get(argsText);
     if (flying) return flying.promise as Promise<T>;
 
     const flight: Flight = { promise: undefined as unknown as Promise<unknown> };
-    flight.promise = this.lookup(key, argsText, ttl, compute, flight).finally(() =>
+    flight.promise = this.lookup(key, argsText, ttl, compute, flight, pending).finally(() =>
       this.land(key, argsText, flight)
     );
 
@@ -115,7 +116,8 @@ export class CacheEngine {
     argsText: string,
     ttl: number | undefined,
     compute: () => unknown,
-    flight: Flight
+    flight: Flight,
+    pending?: () => Promise<unknown> | undefined
   ): Promise<unknown> {
     let token: unknown;
     let entry: unknown;
@@ -130,6 +132,18 @@ export class CacheEngine {
     }
 
     if (isHit(entry, token)) return entry.v;
+
+    // Someone else is already computing this entry and stores it under the
+    // token they read. Its result is handed on but not stored again: stored
+    // under the token read here, it could outlive a bust it predates.
+    const underWay = pending?.();
+    if (underWay) {
+      try {
+        return await underWay;
+      } catch {
+        // reported by whoever started it; this call computes for itself
+      }
+    }
 
     if (typeof token !== "string") {
       // The token has to exist before computing: a result is stored with the
@@ -234,9 +248,12 @@ export class CacheEngine {
       this.log.report("requiredWithoutModule", key);
     }
 
-    const compute = () => persistent.original.call(caller);
-    return this.read(key, "", undefined, () =>
-      persistent.filling ? persistent.filling.catch(compute) : compute()
+    return this.read(
+      key,
+      "",
+      undefined,
+      () => persistent.original.call(caller),
+      () => persistent.filling
     ) as Promise<T>;
   }
 

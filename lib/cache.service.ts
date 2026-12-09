@@ -88,7 +88,10 @@ export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
     const found: PersistentMethod[] = [];
 
     for (const wrapper of wrappers) {
-      const instance: unknown = wrapper.isDependencyTreeStatic() ? wrapper.instance : undefined;
+      // For a transient provider `instance` is a placeholder whose constructor
+      // never ran, even when its dependencies are static.
+      const isStatic = wrapper.isDependencyTreeStatic() && !wrapper.isTransient;
+      const instance: unknown = isStatic ? wrapper.instance : undefined;
       const usable = typeof instance === "object" && instance !== null;
       const prototype: unknown = usable
         ? Object.getPrototypeOf(instance)

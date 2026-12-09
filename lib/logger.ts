@@ -65,7 +65,10 @@ export class FailureLog {
         return;
       }
       if (last?.leftOut) {
-        message += ` (${last.leftOut} similar failures were not logged.)`;
+        message +=
+          last.leftOut === 1
+            ? " (1 similar failure was not logged.)"
+            : ` (${last.leftOut} similar failures were not logged.)`;
       }
       this.recent.set(id, { loggedAt: now, leftOut: 0 });
     }

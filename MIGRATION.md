@@ -35,6 +35,8 @@ class RedisStorage implements ICacheStorage {
 
 - NestJS 10, 11 or 12 (unchanged), Node.js 20 or later. NestJS 12 needs Node.js 20.19 or later.
 - A temporal `ttl` must be a positive, finite number of milliseconds. Anything else throws when the class is defined.
+- A refresh interval must be positive and at most 2,147,483,647 ms (about 24.8 days, the longest a Node.js timer can be). A negative `refreshIntervalSec`, or one beyond that, throws when the class is defined.
+- **Look at the arguments your `paramIndex` selects.** An argument that cannot be identified now throws a `TypeError` when the method is called, naming the key and the position: a function, a symbol or a circular structure anywhere inside the argument (a callback property on an options object, an arrow-function member of a class instance), and built-ins such as `Error`, `Promise` or `Headers`. 1.x dropped these silently, which let different arguments share an entry.
 - The same persistent `key` declared twice on one storage throws when the class is defined. In 1.x the second one silently shared the first one's value.
 
 ## 3. What behaves differently
@@ -52,12 +54,13 @@ Nothing here needs a code change, but each of these is visible.
 | When the startup fill happens | `onModuleInit` | `onApplicationBootstrap` (all modules are initialized) |
 | Busting a persistent key | refilled only from the class that declared it | refilled from any class on the same storage; readers wait for the new value |
 | How arguments name an entry | `JSON.stringify` | by value: `Map`, `Set`, `Date`, `BigInt`, `NaN`, `undefined` are told apart; object property order does not matter |
-| An argument that cannot be identified | varied: wrong entry shared, or a throw | `TypeError` naming the key and the position (functions, symbols, circular structures, `Error`, `Promise` and similar) |
 | Storage calls per hit | up to 4 | 2, made at the same time |
 | Names in the storage | `<key>`, `<key>:<args>`, `<key>__ROOT_KEY__` | `omacache:e:<key>[:<args>]`, `omacache:g:<key>` |
 | An unknown `kind` | the method was left uncached, silently | throws when the class is defined |
 
-Because the names in the storage are new, 2.0 never reads what 1.x wrote. **You do not need to flush anything to upgrade**, and 1.x and 2.0 instances can run side by side during a rollout; they just do not share entries.
+Because the names in the storage are new, 2.0 never reads what 1.x wrote. **You do not need to flush anything to upgrade.**
+
+1.x and 2.0 instances can run side by side during a rollout, but they share neither entries nor busts. A write handled by a 2.0 instance does not bust what the 1.x instances hold: they keep serving a temporal entry until its ttl ends, and a persistent value until a 1.x instance busts it or is replaced. Keep the rollout short.
 
 ### New: `required`
 

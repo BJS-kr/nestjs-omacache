@@ -6,7 +6,7 @@ import { Cache } from "../cache";
 import { CacheEngine } from "../engine";
 import { failureMessage } from "../logger";
 import { RecordedLogs, recordLogs } from "./support/recording-logger";
-import { storageFixtures, withStorage } from "./support/storages";
+import { sharing, storageFixtures, withStorage } from "./support/storages";
 import { deferred, sleep } from "./support/util";
 
 let logs: RecordedLogs;
@@ -218,6 +218,63 @@ for (const fixture of storageFixtures) {
         deepEqual(new Set(values), new Set(["new"]));
         equal(calls, 2);
         CacheEngine.for(storage).release();
+      }));
+
+    it("does not keep a value from a fill that began before another process's bust", () =>
+      withStorage(fixture, async (storage) => {
+        const db = { value: "old" };
+        // The same application code in two processes sharing the storage.
+        const run = (ownStorage: typeof storage) => {
+          const cache = Cache({ storage: ownStorage });
+          const Persistent = cache.persistent();
+          const Bust = cache.bust();
+          const gate = { wait: Promise.resolve() };
+          class Service {
+            @Persistent({ key: "config" })
+            async config() {
+              const seen = db.value;
+              await gate.wait;
+              return seen;
+            }
+            @Bust({ key: "config" })
+            async update() {
+              db.value = "new";
+            }
+          }
+          return { service: new Service(), gate, engine: CacheEngine.for(ownStorage) };
+        };
+        const a = run(storage);
+        const b = run(sharing(storage));
+        equal(await a.service.config(), "old");
+        equal(await b.service.config(), "old");
+
+        // a refreshes: its fill has read the old data and is still under way
+        const aGate = deferred();
+        a.gate.wait = aGate.promise;
+        const refresh = a.engine.fill("config");
+        await sleep(30);
+
+        // b writes and busts; its refill is slow as well
+        const bGate = deferred();
+        b.gate.wait = bGate.promise;
+        await b.service.update();
+
+        // a reader in a misses (the token is new) and waits for a's fill
+        const reader = a.service.config();
+        await sleep(30);
+
+        bGate.resolve(); // b's refill stores the new value
+        await sleep(30);
+        aGate.resolve(); // a's old fill ends
+        await refresh;
+        await reader;
+        await sleep(30);
+
+        a.gate.wait = b.gate.wait = Promise.resolve();
+        equal(await a.service.config(), "new");
+        equal(await b.service.config(), "new");
+        a.engine.release();
+        b.engine.release();
       }));
 
     it("refuses a second declaration of the same key, naming both methods", () =>

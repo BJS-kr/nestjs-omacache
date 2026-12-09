@@ -7,7 +7,7 @@ import { INestApplication } from "@nestjs/common";
 import { biggerThan, lessThan, sleep } from "./util";
 import { CacheModule } from "../cache.module";
 import { InMemTestController } from "./controller";
-import { intervals } from "../cache";
+import { intervals } from "../cache.legacy";
 import { defaultStorage } from "./cache.decorator";
 import { App } from "supertest/types";
 

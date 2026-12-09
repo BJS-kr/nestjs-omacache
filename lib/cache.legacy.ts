@@ -1,7 +1,15 @@
 import { SetMetadata } from "@nestjs/common";
 import { EventEmitter } from "events";
 import { CACHE } from "./constants";
-import { CacheKind, CacheOptions, ICacheStorage, INTERNAL_KIND } from "./types";
+import { CacheKind, CacheOptions, INTERNAL_KIND } from "./types";
+
+/** The 1.x storage contract. This file is removed once 2.0 replaces it. */
+interface ICacheStorage {
+  get(key: string): any;
+  set(key: string, value: any, ttl?: number): any;
+  delete(key: string): boolean | Promise<boolean>;
+  has(key: string): boolean | Promise<boolean>;
+}
 import { isBust, isPersistent, isTemporal } from "./guard";
 import "reflect-metadata";
 import { DefaultStorage } from "./default.storage";

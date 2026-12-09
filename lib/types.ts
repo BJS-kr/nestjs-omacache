@@ -20,10 +20,16 @@ export type CacheOptions<Kind extends CacheKind> = CacheOptionSchema[Kind] & {
   key: string;
   kind: Kind;
 };
+/**
+ * What a storage has to do. Each method may return a promise.
+ *
+ * - `get` returns what was stored, or `null` / `undefined` when nothing is.
+ * - `ttl` is in milliseconds; without it the value does not expire.
+ * - Every call must settle. Bounding a call that gets no answer (command
+ *   timeout, no offline queue) is the storage's job.
+ */
 export interface ICacheStorage {
-  get(key: string): any;
-  set(key: string, value: any): any;
-  set(key: string, value: any, ttl?: number): any;
-  delete(key: string): boolean | Promise<boolean>;
-  has(key: string): boolean | Promise<boolean>;
+  get(key: string): unknown;
+  set(key: string, value: unknown, ttl?: number): unknown;
+  delete(key: string): unknown;
 }

@@ -3,7 +3,7 @@ import { DiscoveryService, MetadataScanner, Reflector } from "@nestjs/core";
 import { InstanceWrapper } from "@nestjs/core/injector/instance-wrapper";
 import { CACHE } from "./constants";
 import { CacheKind, CacheOptions } from "./types";
-import { cacheEventEmitter } from "./cache";
+import { cacheEventEmitter } from "./cache.legacy";
 
 @Injectable()
 export class CacheService implements OnModuleInit {

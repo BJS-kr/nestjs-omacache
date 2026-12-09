@@ -113,3 +113,42 @@ for (const throwSync of [false, true]) {
     });
   });
 }
+
+for (const throwSync of [false, true]) {
+  const how = throwSync ? "throws" : "rejects";
+
+  describe(`bust on a storage that ${how}`, () => {
+    it("returns the original's result and logs every failed bust", async () => {
+      const storage = new FlakyStorage();
+      storage.throwSync = throwSync;
+      const cache = Cache({ storage });
+      const Temporal = cache.temporal({ ttl: MINUTE });
+      const Bust = cache.bust();
+      class Service {
+        @Temporal({ key: "user", paramIndex: [0] })
+        async find(id: number) {
+          return id;
+        }
+        @Bust({ key: "user", paramIndex: [0] })
+        async updateOne(id: number) {
+          return "one";
+        }
+        @Bust({ key: "user", bustAllChildren: true })
+        async updateAll() {
+          return "all";
+        }
+      }
+      const service = new Service();
+      await service.find(1);
+
+      storage.failDelete = true;
+      storage.failSet = true;
+      for (let i = 0; i < 5; i++) {
+        equal(await service.updateOne(1), "one");
+        equal(await service.updateAll(), "all");
+      }
+
+      deepEqual(logs.errors, Array(10).fill(failureMessage("bust", "user")));
+    });
+  });
+}

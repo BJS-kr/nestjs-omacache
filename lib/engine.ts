@@ -54,6 +54,10 @@ export class CacheEngine {
     await this.storage.set(key, value, ttl);
   }
 
+  private async delete(key: string): Promise<void> {
+    await this.storage.delete(key);
+  }
+
   /**
    * Returns the entry, computing and storing it when it is not stored.
    * Concurrent calls for the same entry share one execution.
@@ -123,6 +127,27 @@ export class CacheEngine {
     return result;
   }
 
+  /**
+   * Discards one entry, or every entry of the key. Never rejects: a failed
+   * bust is logged, because the write it follows has already happened.
+   */
+  async bust(target: { key: string; all: boolean; argsText: string }): Promise<void> {
+    const { key, all, argsText } = target;
+    try {
+      if (all) {
+        // Callers from now on must not join a computation that began before
+        // the write finished, and such a computation must not be stored.
+        this.flights.delete(key);
+        await this.set(tokenKey(key), randomUUID());
+      } else {
+        this.flights.get(key)?.delete(argsText);
+        await this.delete(entryKey(key, argsText));
+      }
+    } catch (cause) {
+      this.log.report("bust", key, cause);
+    }
+  }
+
   private createToken(key: string): Promise<string> {
     let creation = this.tokenCreations.get(key);
     if (!creation) {
@@ -141,8 +166,6 @@ export class CacheEngine {
 
   private land(key: string, argsText: string, flight: Flight): void {
     if (!this.isFlying(key, argsText, flight)) return;
-    const ofKey = this.flights.get(key)!;
-    ofKey.delete(argsText);
-    if (!ofKey.size) this.flights.delete(key);
+    this.flights.get(key)!.delete(argsText);
   }
 }

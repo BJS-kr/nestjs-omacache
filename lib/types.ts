@@ -49,3 +49,16 @@ export type AsyncMethodDecorator = <T extends (...args: any[]) => Promise<any>>(
   propertyKey: string | symbol,
   descriptor: TypedPropertyDescriptor<T>
 ) => void;
+
+export type BustTarget = {
+  key: string;
+  /** Positions of the arguments that identify the entry to bust. */
+  paramIndex?: number[];
+  /** Bust every entry of the key instead of one. */
+  bustAllChildren?: boolean;
+};
+
+export type BustOptions = BustTarget & {
+  /** Other keys to bust in the same call, each by its own arguments. */
+  addition?: BustTarget[];
+};

@@ -5,6 +5,7 @@ import { CacheEngine } from "./engine";
 import { serializeArgs } from "./serialize";
 import {
   AsyncMethodDecorator,
+  BustOptions,
   ICacheStorage,
   TemporalDefaults,
   TemporalOptions,
@@ -54,6 +55,13 @@ export interface CacheFactory {
   temporal<D extends TemporalDefaults = {}>(
     defaults?: D
   ): (options: TemporalOptions<D>) => AsyncMethodDecorator;
+
+  /**
+   * Builds the decorator for methods that change the data behind a cache.
+   * The entries are busted after the method has finished, whether it
+   * returned or threw, and the bust is complete when the call returns.
+   */
+  bust(): (options: BustOptions) => AsyncMethodDecorator;
 }
 
 /**
@@ -78,6 +86,30 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
           async function (this: unknown, ...args: unknown[]) {
             const argsText = serializeArgs(key, args, paramIndex);
             return engine.read(key, argsText, ttl, () => original.apply(this, args));
+          }
+        );
+      };
+    },
+
+    bust: () => (options) => {
+      const targets = [options, ...(options.addition ?? [])];
+
+      return (_target, _propertyKey, descriptor) => {
+        wrap(descriptor, { kind: "bust", key: options.key, engine }, (original) =>
+          async function (this: unknown, ...args: unknown[]) {
+            // Before the original runs: an argument that cannot be identified
+            // must not surface after the write has happened.
+            const busts = targets.map(({ key, paramIndex, bustAllChildren }) => ({
+              key,
+              all: !!bustAllChildren,
+              argsText: bustAllChildren ? "" : serializeArgs(key, args, paramIndex),
+            }));
+
+            try {
+              return await original.apply(this, args);
+            } finally {
+              await Promise.all(busts.map((bust) => engine.bust(bust)));
+            }
           }
         );
       };

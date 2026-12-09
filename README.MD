@@ -6,18 +6,30 @@
 <em align="center">by talented designer, <a href="mailto:kdh0178@gmail.com">kdh0178@gmail.com</a></em>
 </p>
 
+A cache decorator factory for NestJS. It remembers the results of controller and service methods in a storage you provide.
+
+```bash
+npm install nestjs-omacache
+```
+
+Upgrading from 1.x? Read [MIGRATION.md](./MIGRATION.md). Your decorators keep working; your storage needs a small change.
+
 ## Motivation
 
-Nest's cache-manager has limitations and inconveniences(i.e. cache decorator applied for controller only).
-this problem arises from the fact that @nestjs/cache-manager implements features using interceptor, so its capabilities limited within interceptor's.
+`@nestjs/cache-manager` caches through an interceptor, so it only works on controllers and only on whole responses. This package wraps the method itself.
 
-This package provides you full capabilities for most caching strategy on server.
+1. It works on controllers and on services (any `@Injectable`).
+2. A value can be filled when the application starts, refreshed on an interval, and required for startup (persistent cache).
+3. A write can bust the caches that depend on it, across several keys at once.
+4. It keeps working when the storage does not: a storage failure is a cache miss and a log line, never a failed request.
 
-1. can be applied to both controllers and services(Injectable)
-2. set-on-start caching(persistent, and can be refreshed)
-3. other utilites (i.e. cache invalidation with related caches)
+## Requirements
 
-Cache option type automatically switched by 'kind' option(persistent or temporal)
+| | |
+|---|---|
+| NestJS | 10, 11 or 12 |
+| Node.js | 20 or later (NestJS 12 itself needs 20.19 or later) |
+| TypeScript | `experimentalDecorators: true` |
 
 ## Usage
 
@@ -25,267 +37,352 @@ Cache option type automatically switched by 'kind' option(persistent or temporal
 
 ```typescript
 // root module
-import { CacheModule } from 'nestjs-omacache'
+import { CacheModule } from "nestjs-omacache";
 
 @Module({
-    // this import enables set-on-start caching
-    imports: [CacheModule],
-    ...
+  imports: [CacheModule],
 })
 export class AppModule {}
 ```
 
-### Build your own Cache Decorator with storage
+`CacheModule` is imported once, anywhere, and covers the whole application. It fills persistent caches at startup, enforces `required`, and stops refresh timers at shutdown. Without it, temporal caches and busts work the same, and persistent caches are filled on their first call.
+
+### Build your decorators
 
 ```typescript
-// imported 'Cache' is factory to receive storage that implements ICacheStorage
-import { Cache, ICacheStorage } from "nestjs-omacache";
+// cache.ts
+import { Cache, MINUTE } from "nestjs-omacache";
 
-// for example, we can use redis for storage
-// What ever your implementation is, it must satisfies ICacheStorage interface.
-// set() ttl param is optional, but implementing signature including ttl is strongly recommended
-class RedisStorage implements ICacheStorage {
-    get(key: string) {...}
-    set(key: string, val: any, ttl: number) {...}
-    has(key: string) {...}
-    delete(key: string) {...}
-}
+// Without a storage, an in-memory LRU is used (10,000 values by default).
+const cache = Cache();
+// With your own: Cache({ storage: new RedisStorage(client) }). See "Storage" below.
 
-// Then you can make External Redis Cache!
-const ExternalCache = Cache({ storage: new RedisStorage() })
-
-// ...or
-// you can just initialize it using default storage(in-memory cache)
-// default storage is based on lru-cache package, so it can handle TTL and cache eviction
-// default max size is 10000
-// make sure you are not making memory overhead by using default in-memory storage
-const InMemoryCache = Cache();
-
-// you can implement your custom in-memory cache, which is more configurable.
+export const Temporal = cache.temporal({ ttl: 10 * MINUTE }); // default ttl, optional
+export const Persistent = cache.persistent();
+export const Bust = cache.bust();
 ```
 
-### Use it anywhere
+Each builder takes defaults; an option given on a decorator overrides the default.
+
+| Builder | Defaults | Options on the decorator |
+|---|---|---|
+| `cache.temporal(defaults?)` | `ttl?` | `key`, `ttl?`, `paramIndex?` |
+| `cache.persistent(defaults?)` | `required?` | `key`, `refreshInterval?`, `required?` |
+| `cache.bust()` | | `key`, `paramIndex?`, `bustAllChildren?`, `addition?` |
+
+`ttl` and `refreshInterval` are in milliseconds; `SECOND`, `MINUTE`, `HOUR`, `DAY` and `WEEK` are exported. A decorated method must return a `Promise`: the compiler rejects a synchronous one.
+
+### Use them anywhere
 
 ```typescript
-// regardless class is Controller or Injectable, you can use produced cache decorator
+import { HOUR } from "nestjs-omacache";
+import { Bust, Persistent, Temporal } from "./cache";
+
 @Controller()
 class AppController {
-    @Get()
-    @ExternalCache({
-        // persistent cache also needs key to control cache internally
-        key: 'some key',
-        // persistent cache sets cache automatically on server start
-        kind: 'persistent',
-        // refresh interval is optional
-        // use it if you want cache refreshing
-        refreshIntervalSec: 60 * 60 * 3 // 3 hours
-    })
-    async noParameterMethod() {
-        ...
-    }
+  // Persistent: one value, filled at startup, kept until it is refreshed or busted.
+  @Get("/config")
+  @Persistent({ key: "config", refreshInterval: 3 * HOUR })
+  async config() {
+    return this.db.loadConfig();
+  }
 
-    @Get('/:id')
-    @ExternalCache({
-        key: 'other key',
-        kind: 'temporal',
-        ttl: 10 * MINUTE, // 10 mins
-        // You have to specify parameter indexes which will be referenced dynamically
-        // In this case, cache key will be concatenated string of key, id param, q2 query
-        paramIndex: [0, 2]
-    })
-    async haveParametersMethod(
-        @Param('id') id: number,
-        // q1 will not affect cache key because paramIndex is specified to refer param index 0 and 2
-        @Query('query_1') q1: string,
-        @Query('query_2') q2: string
-    ) {
-        ...
-    }
+  // Temporal: one entry per distinct combination of the arguments in paramIndex.
+  // Here: per id and q2. q1 does not take part.
+  @Get("/users/:id")
+  @Temporal({ key: "user", paramIndex: [0, 2] })
+  async user(
+    @Param("id") id: string,
+    @Query("q1") q1: string,
+    @Query("q2") q2: string
+  ) {
+    return this.db.findUser(id, q1, q2);
+  }
 }
 ```
 
-### Partial Caching
+The order of the cache decorator and the route decorator does not matter.
 
-#### partial caching is particularly useful when an operation combined with cacheable and not cacheable jobs
+### Temporal cache
+
+Entries are kept for `ttl` milliseconds and recomputed on the next call after that. `ttl` must come from the decorator or from the default of `temporal()`; the compiler requires it where there is no default.
+
+Concurrent calls for the same entry in one process share one execution: if 100 requests miss at the same moment, the method runs once and all of them receive its result (or its error, which is not cached).
+
+`null` and `undefined` results are cached like any other.
+
+### Persistent cache
+
+One value per key, on a method without parameters.
 
 ```typescript
-// let's say SomeService have three methods: taskA, taskB, taskC
-// assume that taskA and taskC can be cached, but taskB not
-// each of task takes 1 second to complete
+export const Persistent = cache.persistent({ required: true });
 
-// in this scenario, @Nestjs/cache-manager can't handle caching because it's stick with interceptor
-// but we can cover this case using partial caching
 @Injectable()
-class SomeService {
+class ConfigService {
+  // The application does not start until this is filled.
+  @Persistent({ key: "config", refreshInterval: 3 * HOUR })
+  async config() { ... }
 
-    @InMemoryCache(...)
-    taskA() {} // originally takes 1 second
-
-    // not cacheable
-    taskB() {} // takes 1 second
-
-    @InMemoryCache(...)
-    taskC() {} // originally takes 1 second
-}
-
-
-@Controller()
-class SomeController {
-    constructor(
-        private someService: SomeService
-    ) {}
-
-    // this route can take slightest time because taskA and taskC is partially cached
-    // execution time can be reduced 3 seconds to 1 second
-    @Get()
-    route1() {
-        someService.taskA(); // takes no time
-        someService.taskB(); // still takes 1 second
-        someService.taskC(); // takes no time
-    }
+  // Overrides the default: filled in the background at startup.
+  @Persistent({ key: "banner", required: false })
+  async banner() { ... }
 }
 ```
 
-### Cache Busting
+- **Startup.** `CacheModule` runs every persistent method once the application has bootstrapped. The value is always computed anew, also when the storage still holds one from before a deploy.
+- **`required: true`.** Startup waits for the fill. If the method throws or the storage fails, startup fails with `Failed to fill required key "config" at startup.` and the original error as `cause`. Use it for values the application must not serve requests without.
+- **`required: false`** (the default). The fill is not waited for. If it fails, that is logged and the first call fills it.
+- **`refreshInterval`.** The value is recomputed on that interval. If a refresh fails, that is logged and the previous value keeps being served. Timers do not keep the process alive and are cleared when the application closes.
+- A persistent key can be declared once per storage. A second declaration throws when the class is defined.
+- A required key on a request-scoped or transient provider fails startup: there is no instance to fill it from.
+
+### Cache busting
+
+A bust discards cached results because the data behind them changed. Put it on the method that changes the data, with the same `key`.
 
 ```typescript
-// we need to set same key to set & unset cache
-// keep in mind that cache control by parameters is supported for temporal cache only
 @Controller()
-class SomeController {
-    @Get()
-    @InMemoryCache({
-        key: 'hello',
-        kind: 'persistent',
-    })
-    getSomethingHeavy() {
-        ...
-    }
+class UserController {
+  @Get("/users/:id")
+  @Temporal({ key: "user", paramIndex: [0] })
+  async user(@Param("id") id: string) { ... }
 
-    @Put()
-    // in this case, we are busting persistent cache
-    // after busting persistent cache, when busting method is done,
-    // persistent cached method(getSomethingHeavy in this case) will invoked immediately
-    // so you can still get the updated cache from persistent cache route!
-    @InMemoryCache({
-        key: 'hello',
-        kind: 'bust',
-    })
-    updateSomethingHeavy() {
-        ...
-    }
+  // Busts the entry of this user only.
+  @Put("/users/:id")
+  @Bust({ key: "user", paramIndex: [0] })
+  async rename(@Param("id") id: string, @Body() body: RenameDto) { ... }
 
-
-    // this route sets cache for key 'some'
-    @Get('/some')
-    @InMemoryCache({
-        key: 'some',
-        kind:'temporal',
-        ttl: 30 * SECOND, // 30 seconds
-    })
-    getSome() {
-        ...
-    }
-
-    // and this route will unset cache for key 'some', before the 'some' cache's ttl expires
-    @Patch('/some')
-    @InMemoryCache({
-        key: 'some',
-        kind: 'bust',
-    })
-    updateSome() {
-        ...
-    }
-
-    // above operation also can handle parameter based cache
-    @Get('/:p1/:p2')
-    @ExternalCache({
-        key: 'some',
-        kind:'temporal',
-        ttl: 30 * SECOND, // 30 seconds
-        paramIndex: [0, 1]
-    })
-    getSomeOther(@Param('p1') p1: string, @Param('p2') p2: string) {
-        ...
-    }
-
-    // will unset cache of some + p1 + p2
-    @Patch('/:p1/:p2')
-    @ExternalCache({
-        key: 'some',
-        kind: 'bust',
-        paramIndex: [0, 1]
-    })
-    updateSomeOther(@Param('p1') p1: string, @Param('p2') p2: string) {
-        ...
-    }
-
-    // if you want to unset all cache based on a key, you can use bustAllChildren option.
-    // this will only work for temporal cache.
-    @Get('/foo')
-    @ExternalCache({
-        key: 'foo',
-        kind: 'temporal',
-        ttl: 30 * SECOND,
-    })
-    getFoo() {
-        ...
-    }
-
-    @Get('foo/:p1/:p2')
-    @ExternalCache({
-        key: 'foo',
-        kind: 'temporal',
-        ttl: 30 * SECOND,
-        paramIndex: [0, 1]
-    })
-    getFooOther(@Param('p1') p1: string, @Param('p2') p2: string) {
-        ...
-    }
-
-    @Patch('/foo')
-    @ExternalCache({
-        key: 'foo',
-        kind: 'bust',
-        bustAllChildren: true
-    })
-    updateFoo() {
-        ...
-    }
+  // Busts every entry of the key.
+  @Post("/users/reindex")
+  @Bust({ key: "user", bustAllChildren: true })
+  async reindex() { ... }
 }
 ```
 
-#### Additional Busting within one route
+The bust happens **after** the method has finished, whether it returned or threw, and is complete when the call returns. A request that follows the write reads the new data.
 
-In many cases, change to a single data affects multiple outputs. For example, if you modify "User" data, you have to remove caches of "User", "MyPage", "Friends". So, Omacache provide capability to remove all related caches at once.
+Busting a persistent key recomputes it right away, in the background. Readers that arrive meanwhile wait for the new value instead of computing it themselves. The bust can be on any class that uses the same storage.
+
+#### Busting several keys in one call
 
 ```typescript
 @Put("/users/:userId")
-@InMemoryCache({
-    kind: "bust",
-    key: "user",
-    paramIndex:[0],
-    // additional bustings
-    // It's same type of "bust" but except kind & addition
-    addition: [
-        {
-            key: "my_page",
-            // this would not remove cache if
-            // route that sets "my_page" cache construct cache key with different parameter poisition
-            paramIndex:[0]
-        },
-        {
-            key: "friends",
-            bustAllChildren: true
-        }
-    ]
+@Bust({
+  key: "user",
+  paramIndex: [0],
+  addition: [
+    // each additional key is busted by its own paramIndex, from the same arguments
+    { key: "my_page", paramIndex: [0] },
+    { key: "friends", bustAllChildren: true },
+  ],
 })
-modifyUser(@Param("userId") userId: string, @Body() body: any) {
-    ...
+async modifyUser(@Param("userId") userId: string, @Body() body: ModifyUserDto) { ... }
+```
+
+### Partial caching
+
+Because the method is wrapped, not the route, a route can mix cached and uncached work.
+
+```typescript
+@Injectable()
+class SomeService {
+  @Temporal({ key: "a" })
+  async taskA() { ... } // 1 second when it runs
+
+  async taskB() { ... } // 1 second, not cacheable
+
+  @Temporal({ key: "c" })
+  async taskC() { ... } // 1 second when it runs
+}
+
+@Controller()
+class SomeController {
+  constructor(private readonly someService: SomeService) {}
+
+  // 3 seconds on the first request, 1 second afterwards
+  @Get()
+  async route() {
+    await this.someService.taskA();
+    await this.someService.taskB();
+    await this.someService.taskC();
+  }
 }
 ```
 
-## Caution
+## How arguments identify an entry
 
-1. persistent cache must used on method without parameters, otherwise, it will throw error that presents persistent cache cannot applied to method that have parameters.
-2. cache set does not awaited internally for not interrupting business logics. only when integrity matters, it awaits(i.e. 'has' method). If you implemented all ICacheStorage signatures synchronously, you don't have to concern about it.
+The arguments selected by `paramIndex` are written as text, and that text is part of the entry's name.
+
+- Two calls share an entry exactly when those arguments are equal by value. Property order in objects does not matter; `{ page: 1, q: undefined }` and `{ page: 1 }` are the same.
+- `Date`, `Map`, `Set`, `BigInt`, `NaN`, `undefined`, typed arrays and anything with a `toJSON` (a Mongo `ObjectId`, a `Buffer`) are told apart correctly. `"1"` and `1` are different entries.
+- An argument that cannot be identified throws a `TypeError` naming the key and the position: a function, a symbol, a circular structure, or a built-in such as `Error` or `Promise`. For a bust this is checked before the method runs.
+- A class that keeps all its state in `#private` fields looks empty. Give it a `toJSON` if you use it as an argument.
+
+> **Per-user data.** A cache does not know who is asking. If a method returns data that depends on the user, something that identifies the user **must** be among the arguments in `paramIndex`; otherwise the first user's result is served to everyone.
+
+## Storage
+
+A storage is three methods. Each may return a promise.
+
+```typescript
+export interface ICacheStorage {
+  get(key: string): unknown;                              // null or undefined = not stored
+  set(key: string, value: unknown, ttl?: number): unknown; // ttl in ms; absent = no expiry
+  delete(key: string): unknown;
+}
+```
+
+- It must give back what was stored, at least as well as a JSON round trip does.
+- **Every call must settle in a time your application can afford.** The library treats a storage call that throws or rejects as a cache miss, but it puts no deadline of its own on a call: one that never settles stalls the request waiting on it. Give your client a command timeout and turn off its offline queue, as the examples below do.
+
+### In memory
+
+`Cache()` uses `new DefaultStorage()`, an LRU of 10,000 values on [`lru-cache`](https://github.com/isaacs/node-lru-cache). Pass `new DefaultStorage(max)` for another size. Entries live in the process: each instance of your application has its own.
+
+### Redis with `ioredis`
+
+```typescript
+import Redis from "ioredis";
+import { Cache, ICacheStorage } from "nestjs-omacache";
+
+const client = new Redis(process.env.REDIS_URL, {
+  // reject a command the server has not answered in time
+  commandTimeout: 500,
+  // reject right away while disconnected instead of queueing
+  enableOfflineQueue: false,
+  maxRetriesPerRequest: 1,
+});
+
+class IoredisStorage implements ICacheStorage {
+  constructor(private readonly client: Redis) {}
+
+  async get(key: string) {
+    const json = await this.client.get(key);
+    return json === null ? undefined : JSON.parse(json);
+  }
+
+  async set(key: string, value: unknown, ttl?: number) {
+    const json = JSON.stringify(value);
+    if (ttl) {
+      await this.client.set(key, json, "PX", Math.ceil(ttl));
+    } else {
+      await this.client.set(key, json);
+    }
+  }
+
+  async delete(key: string) {
+    await this.client.del(key);
+  }
+}
+
+export const cache = Cache({ storage: new IoredisStorage(client) });
+```
+
+### Redis with `redis` (node-redis)
+
+```typescript
+import { createClient } from "redis";
+import { Cache, ICacheStorage } from "nestjs-omacache";
+
+const client = createClient({
+  url: process.env.REDIS_URL,
+  // reject right away while reconnecting instead of queueing
+  disableOfflineQueue: true,
+  // reject a command the server has not answered in time
+  commandOptions: { timeout: 500, rejectInFlight: true },
+  socket: { connectTimeout: 1000 },
+});
+// without a listener, a connection error ends the process
+client.on("error", () => {});
+// Connect before the application starts, for example in main.ts:
+//   await client.connect();
+
+class NodeRedisStorage implements ICacheStorage {
+  constructor(private readonly redis: typeof client) {}
+
+  async get(key: string) {
+    const json = await this.redis.get(key);
+    return json === null ? undefined : JSON.parse(json);
+  }
+
+  async set(key: string, value: unknown, ttl?: number) {
+    const json = JSON.stringify(value);
+    if (ttl) {
+      await this.redis.set(key, json, { PX: Math.ceil(ttl) });
+    } else {
+      await this.redis.set(key, json);
+    }
+  }
+
+  async delete(key: string) {
+    await this.redis.del(key);
+  }
+}
+
+export const cache = Cache({ storage: new NodeRedisStorage(client) });
+```
+
+Both storages are in [`examples/`](./examples) and are the ones the test suite runs against a real Redis.
+
+### What is stored
+
+| | Storage key | Value | ttl |
+|---|---|---|---|
+| Generation token of a key | `omacache:g:<key>` | a random token | none |
+| Entry | `omacache:e:<key>`, plus `:<arguments>` when it depends on arguments | `{ v: <result>, g: <token> }` | temporal: `ttl`; persistent: none |
+
+An entry is a hit only while its `g` is the key's current token. Busting every entry of a key replaces the token, in one storage call however many entries there are; the old entries are never read again and expire by their `ttl`. A hit costs two storage calls, made at the same time.
+
+## When the storage fails
+
+The request is served by the original method and a line is logged through Nest's `Logger`, context `Omacache`, with the causing error's stack.
+
+| What failed | What happens | Log |
+|---|---|---|
+| reading | the method runs; its result is not stored | `Failed to read key "user" from the storage. The original method was called instead.` |
+| storing | the result is returned normally | `Failed to store an entry of key "user". The next call may run the original method again.` |
+| a bust | the write's result is returned normally | `Failed to bust key "user". Its entries may be served stale until their ttl ends.` |
+| a refresh | the previous value is kept | `Failed to refresh key "config". The previous value is still served.` |
+| a fill at startup, not required | filled on the next call | `Failed to fill key "config" at startup. It may be filled on the next call.` |
+| a refill after a bust | filled on the next call | `Failed to refill key "config" after a bust. It may be filled on the next call.` |
+
+While a storage is down the same failure repeats on every call, so repeats of one failure on one key are logged once per 10 seconds, with the number left out. A failed bust is always logged, since it can leave stale data behind.
+
+The only storage failure that is not swallowed is a `required` fill at startup.
+
+## Limits
+
+- **Results from a serializing storage are JSON.** A `Date` comes back as a string, a class instance as a plain object, a `Map` as `{}`. Return plain data from cached methods, or convert in your storage.
+- **The default storage hands out the same object every time.** Mutating a cached result mutates the cache.
+- **Sharing one execution and waiting for a refill happen per process.** Two instances of your application that miss at the same moment each run the method once.
+- **Busting a single entry across processes.** Deleting one entry cannot stop another process from storing a value it began computing before the bust; that value lives at most one `ttl`. Busting a whole key (`bustAllChildren`) and busting a persistent key do not have this gap, as long as the process that busts a persistent key also declares it (the same application code, as with several instances of one service).
+- **Stored results are returned without being waited for.** The call that computed a result returns before the storage has confirmed it.
+- **`refreshInterval` is at most 2,147,483,647 ms** (about 24 days), the longest a Node.js timer can be.
+- **Decorators are the legacy TypeScript ones** (`experimentalDecorators`), like NestJS's own.
+
+## Deprecated: `kind` among the options
+
+The 1.x form still works and is removed in 3.0:
+
+```typescript
+const cache = Cache();
+
+@cache({ kind: "temporal", key: "user", ttl: 10 * MINUTE, paramIndex: [0] })
+@cache({ kind: "persistent", key: "config", refreshIntervalSec: 60 * 60 })
+@cache({ kind: "bust", key: "user", paramIndex: [0] })
+```
+
+It runs on the same implementation as the builders, with 1.x's loose typing. See [MIGRATION.md](./MIGRATION.md).
+
+## Development
+
+```bash
+npm test             # in-memory storage
+npm run redis:up     # Redis in Docker, on port 6390
+npm run test:redis   # the same suite against ioredis and node-redis too, plus the Redis-only tests
+```
+
+## License
+
+[MIT](./LICENSE)

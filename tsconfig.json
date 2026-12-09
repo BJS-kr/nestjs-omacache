@@ -13,6 +13,6 @@
     "rootDir": "./lib",
     "skipLibCheck": true
   },
-  "include": ["lib/**/*", "dist/index.d.ts", "lib/test"],
-  "exclude": ["node_modules", "**/*.spec.ts", "tests"]
+  "include": ["lib/**/*"],
+  "exclude": ["node_modules", "dist"]
 }

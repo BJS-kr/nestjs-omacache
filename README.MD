@@ -88,7 +88,7 @@ class AppController {
     @ExternalCache({
         key: 'other key',
         kind: 'temporal',
-        ttl: 10 * MIN, // 10 mins
+        ttl: 10 * MINUTE, // 10 mins
         // You have to specify parameter indexes which will be referenced dynamically
         // In this case, cache key will be concatenated string of key, id param, q2 query
         paramIndex: [0, 2]

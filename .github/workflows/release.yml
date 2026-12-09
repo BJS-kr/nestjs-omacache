@@ -1,0 +1,41 @@
+name: Release
+
+# Publishes to npm when a version tag is pushed, e.g.
+#   npm version patch && git push --follow-tags
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  publish-npm:
+    runs-on: ubuntu-latest
+    environment: publish
+    permissions:
+      contents: read
+      # lets npm authenticate through Trusted Publishing (OIDC) and attach provenance
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - name: Check that the tag matches package.json
+        run: |
+          PKG_VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$PKG_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $PKG_VERSION"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      # the build runs through the prepublishOnly script
+      - run: npm publish
+        env:
+          # only used when Trusted Publishing is not configured for this package
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

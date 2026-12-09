@@ -47,7 +47,7 @@
     "server"
   ],
   "author": "hahajeng1234@gmail.com",
-  "license": "ISC",
+  "license": "MIT",
   "dependencies": {
     "lru-cache": "^10.2.2"
   }

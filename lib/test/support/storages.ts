@@ -73,3 +73,16 @@ export const sharing = (storage: ICacheStorage): ICacheStorage => ({
   set: (key, value, ttl) => storage.set(key, value, ttl),
   delete: (key) => storage.delete(key),
 });
+
+/** Runs `body` with a freshly opened storage and closes it afterwards. */
+export const withStorage = async (
+  fixture: StorageFixture,
+  body: (storage: ICacheStorage) => Promise<void>
+) => {
+  const { storage, close } = await fixture.open();
+  try {
+    await body(storage);
+  } finally {
+    await close();
+  }
+};

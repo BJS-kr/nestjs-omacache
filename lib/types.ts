@@ -33,3 +33,19 @@ export interface ICacheStorage {
   set(key: string, value: unknown, ttl?: number): unknown;
   delete(key: string): unknown;
 }
+
+export type TemporalDefaults = { ttl?: number };
+
+/** `ttl` may be left out exactly when the defaults of `temporal()` provide it. */
+export type TemporalOptions<D extends TemporalDefaults = {}> = {
+  key: string;
+  /** Positions of the arguments that tell one entry from another. */
+  paramIndex?: number[];
+} & (D extends { ttl: number } ? { ttl?: number } : { ttl: number });
+
+/** A cached method always returns a promise, so the method it wraps must too. */
+export type AsyncMethodDecorator = <T extends (...args: any[]) => Promise<any>>(
+  target: object,
+  propertyKey: string | symbol,
+  descriptor: TypedPropertyDescriptor<T>
+) => void;

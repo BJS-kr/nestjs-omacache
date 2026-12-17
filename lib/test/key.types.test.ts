@@ -153,6 +153,18 @@ export const decoratorsNeverApplied = () => {
       return 1;
     }
 
+    // @ts-expect-error an unannotated parameter of by is unknown, not any
+    @Bust({ key: user, by: (dto) => [dto.id] })
+    async f(id: string) {
+      return id;
+    }
+
+    // @ts-expect-error an unannotated parameter of by is unknown, not any
+    @Temporal({ key: user, by: (dto) => [dto.id] })
+    async g(id: string) {
+      return id;
+    }
+
     // @ts-expect-error a temporal cache needs a method that returns a promise
     @Temporal({ key: user })
     syncFind(id: string) {

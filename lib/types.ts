@@ -115,7 +115,7 @@ export type DecoratorByParameters<I extends Identity> = <T extends AsyncMethod>(
  * arguments. Compared as tuples rather than as functions, so that it holds
  * without `strictFunctionTypes` as well.
  */
-export type DecoratorByArguments<A extends any[]> = <T extends AsyncMethod>(
+export type DecoratorByArguments<A extends unknown[]> = <T extends AsyncMethod>(
   target: object,
   propertyKey: string | symbol,
   descriptor: TypedPropertyDescriptor<T> &
@@ -127,7 +127,7 @@ export type DecoratorByArguments<A extends any[]> = <T extends AsyncMethod>(
 /** The decorator `temporal()` returns. */
 export interface TemporalDecorator<D extends TemporalDefaults = {}> {
   /** A declared key, identified by what `by` returns from the method's arguments. */
-  <I extends Identity, A extends any[]>(
+  <I extends Identity, A extends unknown[]>(
     options: { key: Key<I>; by: (...args: A) => I } & TtlOption<D>
   ): DecoratorByArguments<A>;
   /** A declared key, identified by the method's arguments. */
@@ -143,7 +143,7 @@ export interface BustDecorator {
   /** Busts every entry of a declared key. */
   <I extends Identity>(options: { key: Key<I>; all: true }): AsyncMethodDecorator;
   /** Busts the entry of a declared key that `by` returns from the method's arguments. */
-  <I extends Identity, A extends any[]>(options: {
+  <I extends Identity, A extends unknown[]>(options: {
     key: Key<I>;
     by: (...args: A) => I;
   }): DecoratorByArguments<A>;

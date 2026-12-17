@@ -11,6 +11,7 @@ export type {
   BustTarget,
   DecoratorByArguments,
   DecoratorByParameters,
+  DecoratorByReturn,
   ICacheStorage,
   NoArgsAsyncMethodDecorator,
   PersistentDecorator,

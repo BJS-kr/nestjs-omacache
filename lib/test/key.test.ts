@@ -26,8 +26,13 @@ const users = (storage: ICacheStorage) => {
   return { service: new Service(), calls, user: cache.key<[string]>("user") };
 };
 
+// Regressions for the problems of the 2.1 design
+// (docs/superpowers/specs/2026-12-17-declared-keys-design.md) are marked
+// "Regression: problem N"; the compile-time ones are in key.types.test.ts.
+
 for (const fixture of storageFixtures) {
   describe(`direct bust: ${fixture.name}`, () => {
+    // Regression: problem 4, a bust outside a decorator.
     it("busts one entry directly", () =>
       withStorage(fixture, async (storage) => {
         const { service, calls, user } = users(storage);
@@ -41,6 +46,7 @@ for (const fixture of storageFixtures) {
         deepEqual(calls, ["1", "2", "1"]);
       }));
 
+    // Regression: problem 4, a bust outside a decorator.
     it("busts every entry directly", () =>
       withStorage(fixture, async (storage) => {
         const { service, calls, user } = users(storage);
@@ -125,6 +131,7 @@ for (const fixture of storageFixtures) {
 
 for (const fixture of storageFixtures) {
   describe(`decorators on declared keys: ${fixture.name}`, () => {
+    // Regression: problem 1, one entry per id rather than one for every call.
     it("reads and busts through { key }", () =>
       withStorage(fixture, async (storage) => {
         const cache = Cache({ storage });
@@ -153,6 +160,7 @@ for (const fixture of storageFixtures) {
         deepEqual(calls, ["1", "2", "1"]);
       }));
 
+    // Regression: problem 3, a value inside an argument.
     it("busts through by from a value inside an argument", () =>
       withStorage(fixture, async (storage) => {
         const cache = Cache({ storage });
@@ -179,6 +187,38 @@ for (const fixture of storageFixtures) {
         await service.find("2");
 
         deepEqual(calls, ["1", "2", "1"]);
+      }));
+
+    // Regression: problem 4, a value outside the arguments.
+    it("busts through by from a value outside the arguments", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Temporal = cache.temporal({ ttl: MINUTE });
+        const Bust = cache.bust();
+        const profile = cache.key<[userId: string]>("profile");
+        const request = { userId: "alice" }; // as a request context would hold it
+        const calls: string[] = [];
+        class Service {
+          @Temporal({ key: profile, by: () => [request.userId] })
+          async profile() {
+            calls.push(request.userId);
+            return `profile of ${request.userId}`;
+          }
+
+          @Bust({ key: profile, by: () => [request.userId] })
+          async rename(_name: string) {}
+        }
+        const service = new Service();
+
+        await service.profile();
+        request.userId = "bob";
+        equal(await service.profile(), "profile of bob");
+        await service.rename("Bob");
+        await service.profile();
+        request.userId = "alice";
+        await service.profile();
+
+        deepEqual(calls, ["alice", "bob", "bob"]);
       }));
 
     it("busts every entry with all: true", () =>
@@ -339,12 +379,132 @@ describe("decorators on declared keys", () => {
     equal(writes, 0);
   });
 
+  it("identifies { key } by the declared parameters, not by extra arguments a framework passes", async () => {
+    const cache = Cache();
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const Bust = cache.bust();
+    const user = cache.key<[id: string]>("user");
+    // What Nest passes after the data to a microservice handler.
+    class Context {
+      constructor(readonly args: unknown[]) {}
+    }
+    const calls: string[] = [];
+    class Service {
+      @Temporal({ key: user })
+      async find(id: string) {
+        calls.push(`find ${id}`);
+        return id;
+      }
+
+      @Bust({ key: user })
+      async update(_id: string) {}
+    }
+    const service = new Service();
+    const find = service.find as (...args: unknown[]) => Promise<string>;
+    const update = service.update as (...args: unknown[]) => Promise<void>;
+
+    await find("1", new Context(["get_user"]));
+    await find("1", new Context(["get_user"]));
+    await user.bust("1");
+    await find("1", new Context(["get_user"]));
+    await update.call(service, "1", new Context(["update_user"]));
+    await find("1", new Context(["get_user"]));
+
+    deepEqual(calls, ["find 1", "find 1", "find 1"]);
+  });
+
+  it("identifies stacked { key } busts by the declared parameters", async () => {
+    const cache = Cache();
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const Bust = cache.bust();
+    const user = cache.key<[id: string]>("user");
+    const stats = cache.key("stats");
+    const calls: string[] = [];
+    class Service {
+      @Temporal({ key: user })
+      async find(id: string) {
+        calls.push(`find ${id}`);
+        return id;
+      }
+
+      @Temporal({ key: stats })
+      async stats() {
+        calls.push("stats");
+        return 1;
+      }
+
+      @Bust({ key: user })
+      @Bust({ key: stats, all: true })
+      async update(_id: string) {}
+    }
+    const service = new Service();
+    const update = service.update as (...args: unknown[]) => Promise<void>;
+
+    await service.find("1");
+    await service.find("2");
+    await service.stats();
+    await update.call(service, "1", { extra: true });
+    await service.find("1");
+    await service.find("2");
+    await service.stats();
+
+    deepEqual(calls, ["find 1", "find 2", "stats", "find 1", "stats"]);
+  });
+
+  it("identifies { key } by every argument when the method has no parameter metadata", async () => {
+    const cache = Cache();
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const user = cache.key<[id: string]>("user");
+    const calls: string[] = [];
+    // Decorated by hand: no design:paramtypes, as without emitDecoratorMetadata.
+    const target = {};
+    const descriptor: PropertyDescriptor = {
+      value: async (id: string) => {
+        calls.push(id);
+        return id;
+      },
+    };
+    (Temporal({ key: user }) as any)(target, "find", descriptor);
+    const find = descriptor.value as (...args: unknown[]) => Promise<string>;
+
+    await find("1");
+    await find("1", "2");
+    await user.bust("1");
+    await find("1");
+    await find("1", "2");
+
+    deepEqual(calls, ["1", "1", "1"]);
+  });
+
+  it("refuses by and all on a string key given through options whose type was not checked", () => {
+    const cache = Cache();
+    const by = (id: string) => [id];
+    const temporalOptions: object = { key: "user", ttl: MINUTE, by };
+    const bustOptions: object = { key: "user", by };
+    const bustAllOptions: object = { key: "user", all: true };
+    const additionOptions: object = { key: "feed", addition: [{ key: "user", by }] };
+
+    throws(
+      () => cache.temporal()(temporalOptions as any),
+      /`by` needs a declared key: key "user" is a string/
+    );
+    throws(() => cache.bust()(bustOptions as any), /`by` needs a declared key: key "user" is a string/);
+    throws(
+      () => cache.bust()(bustAllOptions as any),
+      /`all` needs a declared key: key "user" is a string/
+    );
+    throws(
+      () => cache.bust()(additionOptions as any),
+      /`by` needs a declared key: key "user" is a string/
+    );
+  });
+
   it("rejects a by that returns something other than an array", async () => {
     const cache = Cache();
     const Temporal = cache.temporal({ ttl: MINUTE });
     const user = cache.key<[id: string]>("user");
     class Service {
-      @Temporal({ key: user, by: (() => "1") as any })
+      @Temporal({ key: user, by: (() => "1") as unknown as (id: string) => [string] })
       async find(id: string) {
         return id;
       }

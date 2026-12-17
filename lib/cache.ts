@@ -60,16 +60,38 @@ interface EntryOptions {
   by?: (...args: any[]) => unknown;
 }
 
+/** Turns a call's arguments into the argument text of its entry. */
+type ArgsText = (args: unknown[]) => string;
+
 /**
- * The key's name and the function that turns a call's arguments into the
- * argument text of its entry. A declared key must be on `engine`.
+ * The number of parameters the method declares, from the metadata
+ * `emitDecoratorMetadata` leaves; `undefined` without it. Read from the
+ * class, not from the function: under another decorator the method is a
+ * wrapper whose length says nothing about its parameters.
+ */
+const parameterCount = (target: object, propertyKey: string | symbol): number | undefined => {
+  const types: unknown = Reflect.getMetadata("design:paramtypes", target, propertyKey);
+  return Array.isArray(types) ? types.length : undefined;
+};
+
+/**
+ * The key's name and, for the method being decorated, the function that
+ * turns a call's arguments into the argument text of its entry. A declared
+ * key must be on `engine`.
  */
 const identify = (
   engine: CacheEngine,
-  { key, paramIndex, by }: EntryOptions
-): { name: string; argsText: (args: unknown[]) => string } => {
+  { key, paramIndex, by, all }: EntryOptions & { all?: boolean }
+): { name: string; argsText: (target: object, propertyKey: string | symbol) => ArgsText } => {
   if (typeof key === "string") {
-    return { name: key, argsText: (args) => serializeArgs(key, args, paramIndex) };
+    // Only through options whose type was not checked, as with a variable.
+    if (by) throw new Error(`\`by\` needs a declared key: key "${key}" is a string.`);
+    if (all) {
+      throw new Error(
+        `\`all\` needs a declared key: key "${key}" is a string. A string key uses bustAllChildren.`
+      );
+    }
+    return { name: key, argsText: () => (args) => serializeArgs(key, args, paramIndex) };
   }
 
   const { name } = key;
@@ -78,14 +100,24 @@ const identify = (
   }
 
   if (!by) {
-    // The arguments as passed: under another decorator the method is a
-    // wrapper whose length says nothing about its parameters.
-    return { name, argsText: (args) => serializeValues(name, args, (i) => `argument ${i}`) };
+    // The declared parameters only: a framework may pass more arguments than
+    // the method declares, such as the context of a microservice handler.
+    // Without the metadata, every argument as passed.
+    return {
+      name,
+      argsText: (target, propertyKey) => {
+        const count = parameterCount(target, propertyKey);
+        return (args) => {
+          const identity = count === undefined ? args : args.slice(0, count);
+          return serializeValues(name, identity, (i) => `argument ${i}`);
+        };
+      },
+    };
   }
 
   return {
     name,
-    argsText: (args) => {
+    argsText: () => (args) => {
       const identity = by(...args);
       if (!Array.isArray(identity)) {
         throw new TypeError(`by of key "${name}" must return an array.`);
@@ -164,7 +196,7 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
   const builders: CacheBuilders = {
     temporal: <D extends TemporalDefaults = {}>(defaults?: D) =>
       ((options: AnyTemporalOptions): LooseDecorator => {
-        const { name: key, argsText } = identify(engine, options);
+        const { name: key, argsText: argsTextFor } = identify(engine, options);
         const ttl = options.ttl ?? defaults?.ttl;
         if (!isUsableTtl(ttl)) {
           throw new Error(
@@ -172,7 +204,8 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
           );
         }
 
-        return (_target, _propertyKey, descriptor) => {
+        return (target, propertyKey, descriptor) => {
+          const argsText = argsTextFor(target, propertyKey);
           wrap(descriptor, { kind: "temporal", key, engine }, (original) =>
             async function (this: unknown, ...args: unknown[]) {
               return engine.read(key, argsText(args), ttl, () => original.apply(this, args));
@@ -219,12 +252,17 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
           all: !!(target.all ?? target.bustAllChildren),
         }));
 
-        return (_target, _propertyKey, descriptor) => {
-          wrap(descriptor, { kind: "bust", key: targets[0].name, engine }, (original) =>
+        return (target, propertyKey, descriptor) => {
+          const busts = targets.map(({ name, all, argsText }) => ({
+            name,
+            all,
+            argsText: argsText(target, propertyKey),
+          }));
+          wrap(descriptor, { kind: "bust", key: busts[0].name, engine }, (original) =>
             async function (this: unknown, ...args: unknown[]) {
               // Before the original runs: an argument that cannot be identified
               // must not surface after the write has happened.
-              const busts = targets.map(({ name, all, argsText }) => ({
+              const entries = busts.map(({ name, all, argsText }) => ({
                 key: name,
                 all,
                 argsText: all ? "" : argsText(args),
@@ -233,7 +271,7 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
               try {
                 return await original.apply(this, args);
               } finally {
-                await Promise.all(busts.map((bust) => engine.bust(bust)));
+                await Promise.all(entries.map((entry) => engine.bust(entry)));
               }
             }
           );

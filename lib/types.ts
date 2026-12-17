@@ -124,12 +124,38 @@ export type DecoratorByArguments<A extends unknown[]> = <T extends AsyncMethod>(
       : Mismatch<"`by` cannot take the method's arguments">)
 ) => void;
 
+/** A decorator refused on every method, with `Message` saying why. */
+type MismatchedDecorator<Message extends string> = <T extends AsyncMethod>(
+  target: object,
+  propertyKey: string | symbol,
+  descriptor: TypedPropertyDescriptor<T> & Mismatch<Message>
+) => void;
+
+/**
+ * What a decorator on a declared key with `by` is: `DecoratorByArguments<A>`
+ * when `R`, what `by` returns, is the identity `I` (same element types, same
+ * length, `readonly` or not), a decorator refused on every method otherwise.
+ * `R` is inferred apart from `I`, so that it cannot widen the identity.
+ */
+export type DecoratorByReturn<
+  I extends Identity,
+  R extends Identity,
+  A extends unknown[],
+> = [R] extends [readonly [...I]]
+  ? number extends R["length"]
+    ? MismatchedDecorator<"`by` does not return the identity of the key">
+    : [R["length"]] extends [I["length"]]
+      ? DecoratorByArguments<A>
+      : MismatchedDecorator<"`by` does not return the identity of the key">
+  : MismatchedDecorator<"`by` does not return the identity of the key">;
+
 /** The decorator `temporal()` returns. */
 export interface TemporalDecorator<D extends TemporalDefaults = {}> {
+  // `R extends Identity | []`: the `| []` keeps an array literal that `by` returns a tuple.
   /** A declared key, identified by what `by` returns from the method's arguments. */
-  <I extends Identity, A extends unknown[]>(
-    options: { key: Key<I>; by: (...args: A) => I } & TtlOption<D>
-  ): DecoratorByArguments<A>;
+  <I extends Identity, A extends unknown[], R extends Identity | []>(
+    options: { key: Key<I>; by: (...args: A) => R } & TtlOption<D>
+  ): DecoratorByReturn<I, R, A>;
   /** A declared key, identified by the method's arguments. */
   <I extends Identity>(options: { key: Key<I> } & TtlOption<D>): DecoratorByParameters<I>;
   /** A string key, shared by every call or selected by `paramIndex` from the arguments. */
@@ -145,13 +171,16 @@ export type PersistentDecorator = (options: PersistentOptions) => NoArgsAsyncMet
 
 /** The decorator `bust()` returns. */
 export interface BustDecorator {
+  // `by` comes first: TypeScript keeps the type an annotated `by` returns
+  // from the first overload it is checked against. `R extends Identity | []`:
+  // the `| []` keeps an array literal that `by` returns a tuple.
+  /** Busts the entry of a declared key that `by` returns from the method's arguments. */
+  <I extends Identity, A extends unknown[], R extends Identity | []>(options: {
+    key: Key<I>;
+    by: (...args: A) => R;
+  }): DecoratorByReturn<I, R, A>;
   /** Busts every entry of a declared key. */
   <I extends Identity>(options: { key: Key<I>; all: true }): AsyncMethodDecorator;
-  /** Busts the entry of a declared key that `by` returns from the method's arguments. */
-  <I extends Identity, A extends unknown[]>(options: {
-    key: Key<I>;
-    by: (...args: A) => I;
-  }): DecoratorByArguments<A>;
   /** Busts the entry of a declared key that the method's arguments identify. */
   <I extends Identity>(options: { key: Key<I> }): DecoratorByParameters<I>;
   (options: BustOptions): AsyncMethodDecorator;

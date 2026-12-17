@@ -7,11 +7,12 @@ Upgrade notes: [MIGRATION.md](./MIGRATION.md#from-20-to-21).
 ### Added
 
 - Declared keys: `cache.key<Identity>(name)` declares a key once with the shape of what identifies its entries. `temporal`, `persistent` and `bust` accept it as `key`, and the compiler checks every read and bust against the identity. A declared key and a string key of the same name address the same entries.
-- `by` on a declared key: a function from the method's arguments to the identity, for a value inside an argument or outside the arguments. Its parameters need type annotations.
+- `by` on a declared key: a function from the method's arguments to the identity, for a value inside an argument or outside the arguments. Its parameters need type annotations, and what it returns must be the identity: the same element types and the same length. `by` or `all` with a string key throws when the class is defined.
+- `{ key }` without `by` identifies a call by as many arguments as the method declares parameters (`design:paramtypes`, emitted under `emitDecoratorMetadata`), so a context a framework passes after them is not part of the entry; without that metadata, by every argument.
 - `@Bust({ key, all: true })` busts every entry of a declared key. Stacked `@Bust` decorators bust several keys, each by its own `by`.
 - Direct busts: `key.bust(...identity)` and `key.bustAll()`. They never reject because the storage failed (the failure is logged); a value that cannot be identified rejects with a `TypeError`.
 - Declared keys are registered per storage: declaring a name twice on one storage throws, and so does using a key with a `Cache()` on another storage.
-- Exported types: `Key`, `Identity`, `BustOptions`, `BustTarget`, `TemporalDecorator`, `PersistentDecorator`, `BustDecorator`, `AsyncMethodDecorator`, `NoArgsAsyncMethodDecorator`, `DecoratorByArguments`, `DecoratorByParameters` and the options and defaults types.
+- Exported types: `Key`, `Identity`, `BustOptions`, `BustTarget`, `TemporalDecorator`, `PersistentDecorator`, `BustDecorator`, `AsyncMethodDecorator`, `NoArgsAsyncMethodDecorator`, `DecoratorByArguments`, `DecoratorByParameters`, `DecoratorByReturn` and the options and defaults types.
 - TypeScript 5.0 or later is stated as the minimum. The checks hold under `strict` and under Nest's default tsconfig.
 
 ### Changed

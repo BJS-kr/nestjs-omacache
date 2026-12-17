@@ -1,5 +1,9 @@
 // Compile-time tests for declared keys, in the style of types.test.ts: the
 // compiler is the test. Checked under tsconfig.json and tsconfig.loose.json.
+//
+// Regressions for the problems of the 2.1 design
+// (docs/superpowers/specs/2026-12-17-declared-keys-design.md), against
+// declared keys, are marked "Regression: problem N" here and in key.test.ts.
 import { it } from "node:test";
 import { Cache, DefaultStorage, MINUTE } from "..";
 import type {
@@ -76,6 +80,7 @@ export const decoratorsNeverApplied = () => {
       return 1;
     }
 
+    // Regression: problem 3, a value inside an argument identifies the entry.
     @Bust({ key: user, by: (dto: { id: string }) => [dto.id] })
     async rename(dto: { id: string; name: string }) {
       return dto;
@@ -99,6 +104,7 @@ export const decoratorsNeverApplied = () => {
   }
 
   class Refused {
+    // Regression: problem 2, a bust whose argument has another type than the read's.
     // @ts-expect-error the parameters are [number], the identity is [string]
     @Bust({ key: user })
     async renameById(id: number) {
@@ -111,6 +117,7 @@ export const decoratorsNeverApplied = () => {
       return [id, fresh];
     }
 
+    // Regression: problem 1, one entry shared across calls with different arguments.
     // @ts-expect-error a key with one entry on a method with parameters
     @Temporal({ key: stats })
     async statsFor(id: string) {
@@ -123,6 +130,7 @@ export const decoratorsNeverApplied = () => {
       return 1;
     }
 
+    // Regression: problem 2, through by.
     // @ts-expect-error by returns [number], the identity is [string]
     @Bust({ key: user, by: (dto: { id: number }) => [dto.id] })
     async a(dto: { id: number }) {
@@ -172,6 +180,91 @@ export const decoratorsNeverApplied = () => {
     }
   }
 
+  // What `by` returns must be the identity: same element types and same length.
+  const pair = cache.key<[org: string, id: string]>("pair");
+  type Dto = { id: string; org: string; page: number };
+  const pickId = (dto: Dto): [string] => [dto.id];
+
+  class ByAllowed {
+    @Temporal({ key: user, by: (dto: Dto) => [dto.id] })
+    async a(dto: Dto) {
+      return dto;
+    }
+
+    @Bust({ key: user, by: (dto: Dto) => [dto.id] })
+    async b(dto: Dto) {
+      return dto;
+    }
+
+    @Temporal({ key: pair, by: (dto: Dto) => [dto.org, dto.id] })
+    async c(dto: Dto) {
+      return dto;
+    }
+
+    @Bust({ key: pair, by: (dto: Dto) => [dto.org, dto.id] })
+    async d(dto: Dto) {
+      return dto;
+    }
+
+    @Temporal({ key: user, by: pickId })
+    async e(dto: Dto) {
+      return dto;
+    }
+
+    @Bust({ key: user, by: pickId })
+    async f(dto: Dto) {
+      return dto;
+    }
+
+    @Temporal({ key: user, by: (dto: Dto) => [dto.id] as const })
+    async g(dto: Dto) {
+      return dto;
+    }
+
+    @Bust({ key: user, by: (dto: Dto) => [dto.id] as const })
+    async h(dto: Dto) {
+      return dto;
+    }
+  }
+
+  class ByRefused {
+    // @ts-expect-error by returns an element more than the identity has
+    @Temporal({ key: user, by: (dto: Dto) => [dto.id, dto.page] })
+    async a(dto: Dto) {
+      return dto;
+    }
+
+    // @ts-expect-error by returns an element more than the identity has
+    @Bust({ key: user, by: (dto: Dto) => [dto.id, dto.page] })
+    async b(dto: Dto) {
+      return dto;
+    }
+
+    // @ts-expect-error by returns an element less than the identity has
+    @Temporal({ key: pair, by: (dto: Dto) => [dto.id] })
+    async c(dto: Dto) {
+      return dto;
+    }
+
+    // @ts-expect-error by returns an element less than the identity has
+    @Bust({ key: pair, by: (dto: Dto) => [dto.id] })
+    async d(dto: Dto) {
+      return dto;
+    }
+
+    // @ts-expect-error by returns an array, not a tuple of the identity's length
+    @Temporal({ key: user, by: (dtos: Dto[]) => dtos.map((dto) => dto.id) })
+    async e(dtos: Dto[]) {
+      return dtos;
+    }
+
+    // @ts-expect-error by returns an array, not a tuple of the identity's length
+    @Bust({ key: user, by: (dtos: Dto[]) => dtos.map((dto) => dto.id) })
+    async f(dtos: Dto[]) {
+      return dtos;
+    }
+  }
+
   // What an application's own declarations name when it exports its decorators.
   const temporal: TemporalDecorator<{ ttl: number }> = Temporal;
   const persistent: PersistentDecorator = Persistent;
@@ -182,7 +275,7 @@ export const decoratorsNeverApplied = () => {
     by: (id: string) => [id],
   });
 
-  return { Allowed, Refused, temporal, persistent, bust, byParameters, byArguments };
+  return { Allowed, Refused, ByAllowed, ByRefused, temporal, persistent, bust, byParameters, byArguments };
 };
 
 it("declared key types hold (checked by the compiler when this file is loaded)", () => {});

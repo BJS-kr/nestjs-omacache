@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { equal, notEqual, ok, throws, match } from "node:assert/strict";
-import { entryKey, serializeArgs, tokenKey } from "../serialize";
+import { entryKey, serializeArgs, serializeValues, tokenKey } from "../serialize";
 
 const one = (value: unknown) => serializeArgs("k", [value], [0]);
 
@@ -125,6 +125,20 @@ describe("serializeArgs", () => {
     notEqual(long, one("y".repeat(300)));
     equal(long, one("x".repeat(300)));
     equal(one("x".repeat(100)).startsWith("#"), false);
+  });
+});
+
+describe("serializeValues", () => {
+  it("serializes values exactly as paramIndex selects them", () => {
+    equal(serializeValues("k", ["a", 1], (i) => `argument ${i}`), serializeArgs("k", ["a", 1], [0, 1]));
+    equal(serializeValues("k", [], () => ""), "");
+  });
+
+  it("names the position given by the label when a value cannot be identified", () => {
+    throws(() => serializeValues("user", [() => 1], (i) => `element ${i} of what by returned`), {
+      name: "TypeError",
+      message: /^Cannot identify element 0 of what by returned of key "user": it contains a function, which cannot tell one entry from another\.$/,
+    });
   });
 });
 

@@ -21,7 +21,7 @@
     "test": "ts-node lib/test/runner.ts",
     "build": "rimraf dist && tsc -p tsconfig.build.json",
     "prepublishOnly": "npm run build",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.loose.json",
     "redis:up": "docker compose up -d --wait redis",
     "redis:down": "docker compose down",
     "test:redis": "REDIS_URL=redis://127.0.0.1:6390 npm test"

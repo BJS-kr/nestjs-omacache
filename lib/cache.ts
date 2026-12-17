@@ -2,6 +2,7 @@ import "reflect-metadata";
 import { CACHE } from "./constants";
 import { DefaultStorage } from "./default.storage";
 import { CacheEngine } from "./engine";
+import { createKey, Identity, Key, KeyName } from "./key";
 import { serializeArgs } from "./serialize";
 import {
   AsyncMethodDecorator,
@@ -84,6 +85,14 @@ export interface CacheBuilders {
    * returned or threw, and the bust is complete when the call returns.
    */
   bust(): (options: BustOptions) => AsyncMethodDecorator;
+
+  /**
+   * Declares a key on this cache's storage. `I` is its identity, what tells
+   * one entry from another: a tuple of fixed length, `[]` for a key with one
+   * entry. A value that may be absent is written `T | undefined`. A name can
+   * be declared once per storage, whichever `Cache()` declares it.
+   */
+  key<I extends Identity = []>(name: KeyName<I>): Key<I>;
 }
 
 export interface CacheFactory extends CacheBuilders {
@@ -184,6 +193,8 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
         );
       };
     },
+
+    key: <I extends Identity = []>(name: KeyName<I>) => createKey<I>(name as string, engine),
   };
 
   const byKind = (options: CacheOptions<CacheKind>): LooseDecorator => {

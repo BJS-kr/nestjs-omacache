@@ -101,23 +101,23 @@ const canonical = (value: unknown, ancestors: object[]): string => {
 
 /**
  * The text that tells one entry of a key from another: a canonical form of
- * the arguments selected by `paramIndex`. Empty when the entry does not
- * depend on arguments.
+ * the values. Empty when the entry does not depend on any. `label` names the
+ * position of a value that cannot be identified, for the error.
  */
-export const serializeArgs = (
+export const serializeValues = (
   key: string,
-  args: readonly unknown[],
-  paramIndex?: readonly number[]
+  values: readonly unknown[],
+  label: (position: number) => string
 ): string => {
-  if (!paramIndex?.length) return "";
+  if (!values.length) return "";
 
-  const parts = paramIndex.map((index) => {
+  const parts = values.map((value, position) => {
     try {
-      return canonical(args[index], []);
+      return canonical(value, []);
     } catch (error) {
       if (!(error instanceof Unidentifiable)) throw error;
       throw new TypeError(
-        `Cannot identify argument ${index} of key "${key}": it contains ${error.message}, which cannot tell one entry from another.`
+        `Cannot identify ${label(position)} of key "${key}": it contains ${error.message}, which cannot tell one entry from another.`
       );
     }
   });
@@ -127,6 +127,21 @@ export const serializeArgs = (
   return text.length > MAX_ARGS_TEXT_LENGTH
     ? `#${createHash("sha256").update(text).digest("hex")}`
     : text;
+};
+
+/** `serializeValues` of the arguments selected by `paramIndex`. */
+export const serializeArgs = (
+  key: string,
+  args: readonly unknown[],
+  paramIndex?: readonly number[]
+): string => {
+  if (!paramIndex?.length) return "";
+
+  return serializeValues(
+    key,
+    paramIndex.map((index) => args[index]),
+    (position) => `argument ${paramIndex[position]}`
+  );
 };
 
 export const tokenKey = (key: string) => `omacache:g:${key}`;

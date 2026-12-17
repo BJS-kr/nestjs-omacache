@@ -43,6 +43,8 @@ jobs:
           @nestjs/platform-express@^${{ matrix.nest }}
           @nestjs/testing@^${{ matrix.nest }}
       - run: npm run typecheck
+      - name: Types build with TypeScript 5.0
+        run: npx -y -p typescript@5.0 tsc --noEmit -p tsconfig.json
       - run: npm run build
       - name: Declarations keep their doc comments
         run: grep -q "@deprecated" dist/cache.d.ts

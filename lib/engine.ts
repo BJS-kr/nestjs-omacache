@@ -68,6 +68,7 @@ export class CacheEngine {
   private readonly flights = new Map<string, Map<string, Flight>>();
   private readonly tokenCreations = new Map<string, Promise<string>>();
   private readonly persistents = new Map<string, Persistent>();
+  private readonly declaredKeys = new Set<string>();
 
   private constructor(private readonly storage: ICacheStorage) {}
 
@@ -204,6 +205,14 @@ export class CacheEngine {
       );
     }
     this.persistents.set(declaration.key, { ...declaration, warned: false });
+  }
+
+  /** Registers a declared key. A name can be declared once per storage. */
+  declareKey(name: string): void {
+    if (this.declaredKeys.has(name)) {
+      throw new Error(`Key "${name}" is already declared on this storage.`);
+    }
+    this.declaredKeys.add(name);
   }
 
   persistent(key: string): { required: boolean; owner: string; bound: boolean } | undefined {

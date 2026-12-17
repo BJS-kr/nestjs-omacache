@@ -9,63 +9,94 @@ export const Temporal = cache.temporal({ ttl: 10 * MINUTE });
 export const Persistent = cache.persistent({ required: true });
 export const Bust = cache.bust();
 
+export const user = cache.key<[id: string]>("user");
+export const feed = cache.key<[userId: string, page: number]>("feed");
+export const config = cache.key("config"); // no identity: one entry
+
+export interface RenameDto {
+  id: string;
+  name: string;
+}
+
 @Injectable()
 export class Db {
   async loadConfig() {
     return { theme: "light" };
   }
-  async loadBanner() {
-    return "hello";
+  async findUser(id: string) {
+    return { id };
   }
-  async findUser(id: string, q1: string, q2: string) {
-    return { id, q1, q2 };
+  async loadFeed(userId: string, page: number, fresh: boolean) {
+    return { userId, page, fresh };
   }
-  async renameUser(_id: string, _name: string) {}
-}
-
-@Injectable()
-export class ConfigService {
-  constructor(private readonly db: Db) {}
-
-  // The application does not start until this is filled.
-  @Persistent({ key: "config", refreshInterval: 3 * HOUR })
-  async config() {
-    return this.db.loadConfig();
-  }
-
-  // Overrides the default: filled in the background at startup.
-  @Persistent({ key: "banner", required: false })
-  async banner() {
-    return this.db.loadBanner();
-  }
+  async rename(_dto: RenameDto) {}
 }
 
 @Controller()
-export class UserController {
+export class AppController {
   constructor(private readonly db: Db) {}
 
-  // One entry per distinct combination of id and q2. q1 does not take part.
-  @Get("/users/:id")
-  @Temporal({ key: "user", paramIndex: [0, 2] })
-  async user(@Param("id") id: string, @Query("q1") q1: string, @Query("q2") q2: string) {
-    return this.db.findUser(id, q1, q2);
+  // Persistent: one value, filled at startup, kept until it is refreshed or busted.
+  @Get("/config")
+  @Persistent({ key: config, refreshInterval: 3 * HOUR })
+  async loadConfig() {
+    return this.db.loadConfig();
   }
 
-  // Busts every entry of the key: the entries depend on q2 as well as on id.
-  @Put("/users/:id")
-  @Bust({ key: "user", bustAllChildren: true, addition: [{ key: "banner" }] })
-  async rename(@Param("id") id: string, @Body() body: { name: string }) {
-    await this.db.renameUser(id, body.name);
+  // The parameters are the identity: one entry per id.
+  @Get("/users/:id")
+  @Temporal({ key: user })
+  async findUser(@Param("id") id: string) {
+    return this.db.findUser(id);
   }
+
+  // A parameter that does not identify the entry: `by` says which values do.
+  @Get("/feed")
+  @Temporal({ key: feed, by: (userId: string, page: number) => [userId, page] })
+  async feed(@Query("userId") userId: string, @Query("page") page: number, @Query("fresh") fresh: boolean) {
+    return this.db.loadFeed(userId, page, fresh);
+  }
+
+  // Busts the entry of the user that `dto` names, and every entry of the feed.
+  @Put("/users")
+  @Bust({ key: user, by: (dto: RenameDto) => [dto.id] })
+  @Bust({ key: feed, all: true })
+  async rename(@Body() dto: RenameDto) {
+    await this.db.rename(dto);
+  }
+
+  // Busts every entry of the key.
+  @Post("/users/reindex")
+  @Bust({ key: user, all: true })
+  async reindex() {}
 
   @Post("/config/reload")
-  @Bust({ key: "config" })
+  @Bust({ key: config })
   async reloadConfig() {}
+}
+
+// A direct bust, outside a decorator.
+export const bustUser = async (id: string) => {
+  await user.bust(id); // one entry
+  await user.bustAll(); // every entry of the key
+  await config.bust(); // a persistent key: busted and refilled
+};
+
+// String keys: the 2.0 form.
+@Injectable()
+export class StringKeyService {
+  @Temporal({ key: "legacy_user", paramIndex: [0] })
+  async find(id: string) {
+    return { id };
+  }
+
+  @Bust({ key: "legacy_user", paramIndex: [0] })
+  async rename(_id: string) {}
 }
 
 @Module({
   imports: [CacheModule],
-  controllers: [UserController],
-  providers: [Db, ConfigService],
+  controllers: [AppController],
+  providers: [Db, StringKeyService],
 })
 export class AppModule {}

@@ -12,6 +12,14 @@ _Avoid_: root key, cache name
 One remembered result under a key. A key has a single entry when it ignores arguments, or one entry per distinct argument combination when it depends on them.
 _Avoid_: child, cache item
 
+**Identity**:
+What tells one entry of a key from another: a tuple of fixed length, such as a user id and a page number. A key without an identity has a single entry.
+_Avoid_: args, params, child key
+
+**Declared key**:
+A key declared once, with the shape of its identity. Reads and busts that use it are checked against that shape at compile time.
+_Avoid_: typed key, key object
+
 **Generation**:
 The current lifetime of a key's entries. Entries belong to the generation they were created in, and only entries of the current generation can be read.
 _Avoid_: version, namespace, children index

@@ -1,5 +1,7 @@
 # Migrating from 1.x to 2.0
 
+Looking for 2.0 to 2.1? It is [at the end](#from-20-to-21).
+
 Most applications need two changes: the storage (step 1) and a look at the requirements (step 2). Decorators written for 1.x keep compiling and working; moving them to the new form (step 4) can wait until 3.0.
 
 ## 1. Change your storage
@@ -106,3 +108,18 @@ redis-cli DEL config                          # each persistent key, by its name
 ```
 
 Nothing written by 2.0 matches these: all of it starts with `omacache:`.
+
+# From 2.0 to 2.1
+
+2.1 adds declared keys (see the [README](./README.MD#declare-a-key-and-its-identity)). Nothing you wrote for 2.0 changes its behavior, and stored names do not change. One thing can stop compiling.
+
+## A string-key `@Temporal` without `paramIndex`
+
+`@Temporal({ key: "profile" })` is now accepted only on a method without parameters. On a method with parameters it shared one entry across all calls: `profile("alice")`, then `profile("bob")` returned alice's data.
+
+For each site the compiler reports:
+
+- If the result depends on a parameter, that is the bug. Select it with `paramIndex`, or declare the key with the identity (`cache.key<[id: string]>("profile")`).
+- If one entry for every call is what you want, write `paramIndex: []`. It behaves as an absent `paramIndex` did.
+
+The check applies to options written inline in the decorator. Options held in a variable typed `TemporalOptions`, or passed through a helper, keep the 2.0 typing and are not checked. The deprecated `cache({ kind })` form keeps its loose typing too.

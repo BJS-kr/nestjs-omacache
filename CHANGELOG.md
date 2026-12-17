@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.1.0 - 2026-12-17
+
+Upgrade notes: [MIGRATION.md](./MIGRATION.md#from-20-to-21).
+
+### Added
+
+- Declared keys: `cache.key<Identity>(name)` declares a key once with the shape of what identifies its entries. `temporal`, `persistent` and `bust` accept it as `key`, and the compiler checks every read and bust against the identity. A declared key and a string key of the same name address the same entries.
+- `by` on a declared key: a function from the method's arguments to the identity, for a value inside an argument or outside the arguments. Its parameters need type annotations.
+- `@Bust({ key, all: true })` busts every entry of a declared key. Stacked `@Bust` decorators bust several keys, each by its own `by`.
+- Direct busts: `key.bust(...identity)` and `key.bustAll()`. They never reject because the storage failed (the failure is logged); a value that cannot be identified rejects with a `TypeError`.
+- Declared keys are registered per storage: declaring a name twice on one storage throws, and so does using a key with a `Cache()` on another storage.
+- Exported types: `Key`, `Identity`, `BustOptions`, `BustTarget`, `TemporalDecorator`, `PersistentDecorator`, `BustDecorator`, `AsyncMethodDecorator`, `NoArgsAsyncMethodDecorator`, `DecoratorByArguments`, `DecoratorByParameters` and the options and defaults types.
+- TypeScript 5.0 or later is stated as the minimum. The checks hold under `strict` and under Nest's default tsconfig.
+
+### Changed
+
+- A string-key `@Temporal` without `paramIndex` is accepted only on a method without parameters; otherwise it did share one entry across all calls, such as `profile("alice")` and `profile("bob")`. To share one entry on purpose, write `paramIndex: []`. The check applies to options written inline in the decorator: options held in a variable typed `TemporalOptions`, or passed through a helper, keep the 2.0 typing. The deprecated `cache({ kind })` form keeps its loose typing.
+
 ## 2.0.0 - 2026-12-09
 
 Upgrade guide: [MIGRATION.md](./MIGRATION.md).

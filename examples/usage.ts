@@ -1,6 +1,17 @@
 // The code of the README's "Usage" section, kept here so that it is compiled
 // with the library.
-import { Body, Controller, Get, Injectable, Module, Param, Post, Put, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Injectable,
+  Module,
+  Param,
+  ParseIntPipe,
+  Post,
+  Put,
+  Query,
+} from "@nestjs/common";
 import { Cache, CacheModule, HOUR, MINUTE } from "../lib";
 
 const cache = Cache();
@@ -51,9 +62,15 @@ export class AppController {
   }
 
   // A parameter that does not identify the entry: `by` says which values do.
+  // Without ParseIntPipe, page would arrive as the string "2": another entry
+  // than the one feed.bust("u", 2) addresses.
   @Get("/feed")
   @Temporal({ key: feed, by: (userId: string, page: number) => [userId, page] })
-  async feed(@Query("userId") userId: string, @Query("page") page: number, @Query("fresh") fresh: boolean) {
+  async feed(
+    @Query("userId") userId: string,
+    @Query("page", ParseIntPipe) page: number,
+    @Query("fresh") fresh: boolean
+  ) {
     return this.db.loadFeed(userId, page, fresh);
   }
 

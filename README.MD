@@ -94,6 +94,7 @@ Every decorator and every direct bust of a declared key is checked against that 
 ### Use them anywhere
 
 ```typescript
+import { Controller, Get, Param, ParseIntPipe, Query } from "@nestjs/common";
 import { HOUR } from "nestjs-omacache";
 import { Bust, Persistent, Temporal, config, feed, user } from "./cache";
 
@@ -116,13 +117,19 @@ class AppController {
   // A parameter that does not identify the entry: `by` says which values do.
   @Get("/feed")
   @Temporal({ key: feed, by: (userId: string, page: number) => [userId, page] })
-  async feed(@Query("userId") userId: string, @Query("page") page: number, @Query("fresh") fresh: boolean) {
+  async feed(
+    @Query("userId") userId: string,
+    @Query("page", ParseIntPipe) page: number,
+    @Query("fresh") fresh: boolean
+  ) {
     return this.db.loadFeed(userId, page, fresh);
   }
 }
 ```
 
 The order of the cache decorator and the route decorator does not matter.
+
+The compiler checks the parameter types a method declares; on a controller, pipes must produce those types at runtime. Without `ParseIntPipe`, `page` arrives as the string `"2"`, and `"2"` and `2` are different entries: `feed.bust("u", 2)` would miss the one the read stored.
 
 The three forms of a decorator on a declared key:
 
@@ -132,7 +139,8 @@ The three forms of a decorator on a declared key:
 | `{ key, by }` | a method whose arguments `by` accepts, where `by` returns the identity | `by(...args)` |
 | `{ key, all: true }` (`@Bust` only) | any async method | none: every entry of the key |
 
-- `by` is called with the method's arguments. It can read anything else in scope, such as a request context. For a bust it runs before the method, so a `by` that throws stops the call before the write. Its result must be an array, or a `TypeError` naming the key is thrown.
+- `{ key }` takes as many arguments as the method declares parameters, as read from the `design:paramtypes` metadata of `emitDecoratorMetadata` (on in Nest projects), so arguments a framework adds after them, such as the context of a microservice handler, are not part of the identity; without that metadata, every argument passed is.
+- `by` is called with the method's arguments. It can read anything else in scope, such as a request context. For a bust it runs before the method, so a `by` that throws stops the call before the write. What it returns is checked against the identity, length included: for `[id: string]`, `[dto.id, dto.page]` and `dtos.map((d) => d.id)` do not compile. At runtime its result must be an array, or a `TypeError` naming the key is thrown.
 - `by` parameters need type annotations. An unannotated one is `unknown`, so `by: (dto) => [dto.id]` does not compile; write `by: (dto: RenameDto) => [dto.id]`. An explicit `any` opts out of the check.
 - `@Persistent` accepts only a key without an identity, on a method without parameters.
 - `paramIndex`, `bustAllChildren` and `addition` are not accepted with a declared key.
@@ -151,15 +159,17 @@ One value per key, on a method without parameters.
 
 ```typescript
 export const Persistent = cache.persistent({ required: true });
+export const config = cache.key("config");
+export const banner = cache.key("banner");
 
 @Injectable()
 class ConfigService {
   // The application does not start until this is filled.
-  @Persistent({ key: "config", refreshInterval: 3 * HOUR })
+  @Persistent({ key: config, refreshInterval: 3 * HOUR })
   async config() { ... }
 
   // Overrides the default: filled in the background at startup.
-  @Persistent({ key: "banner", required: false })
+  @Persistent({ key: banner, required: false })
   async banner() { ... }
 }
 ```
@@ -231,14 +241,17 @@ A declared key named `"user"` with identity `[a, b]` addresses exactly the entri
 Because the method is wrapped, not the route, a route can mix cached and uncached work.
 
 ```typescript
+export const a = cache.key("a");
+export const c = cache.key("c");
+
 @Injectable()
 class SomeService {
-  @Temporal({ key: "a" })
+  @Temporal({ key: a })
   async taskA() { ... } // 1 second when it runs
 
   async taskB() { ... } // 1 second, not cacheable
 
-  @Temporal({ key: "c" })
+  @Temporal({ key: c })
   async taskC() { ... } // 1 second when it runs
 }
 

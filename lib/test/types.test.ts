@@ -23,7 +23,20 @@ export const neverCalled = () => {
   const Persistent = cache.persistent({ required: true });
   const Bust = cache.bust();
 
+  const heldOptions: TemporalOptions = { key: "t", ttl: MINUTE, paramIndex: [0] };
+  const withTtl = (o: TemporalOptions) => Temporal(o);
+
   class Allowed {
+    @Temporal(heldOptions)
+    async fromHeldOptions(id: number) {
+      return id;
+    }
+
+    @withTtl({ key: "u", ttl: MINUTE, paramIndex: [0] })
+    async fromHelper(id: number) {
+      return id;
+    }
+
     @Temporal({ key: "a", ttl: MINUTE, paramIndex: [0] })
     async temporal(id: number) {
       return id;
@@ -158,6 +171,7 @@ export const neverCalled = () => {
   const persistentDefaults: PersistentDefaults = { required: true };
   const bustTarget: BustTarget = { key: "o" };
   const temporal: TemporalDecorator = Temporal;
+  const temporalLegacy: (options: TemporalOptions) => AsyncMethodDecorator = Temporal;
   const persistent: (options: PersistentOptions) => NoArgsAsyncMethodDecorator = Persistent;
 
   return {
@@ -172,6 +186,7 @@ export const neverCalled = () => {
     persistentDefaults,
     bustTarget,
     temporal,
+    temporalLegacy,
     persistent,
   };
 };

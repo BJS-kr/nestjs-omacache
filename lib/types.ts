@@ -136,6 +136,8 @@ export interface TemporalDecorator<D extends TemporalDefaults = {}> {
   (options: TemporalOptions<D> & { paramIndex: number[] }): AsyncMethodDecorator;
   /** A string key without `paramIndex`: one entry, so the method takes no arguments. */
   (options: TemporalOptions<D> & { paramIndex?: undefined }): NoArgsAsyncMethodDecorator;
+  /** Options whose type does not say whether `paramIndex` is set: 2.0 typing. */
+  (options: TemporalOptions<D>): AsyncMethodDecorator;
 }
 
 /** The decorator `persistent()` returns. */

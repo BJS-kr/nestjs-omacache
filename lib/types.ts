@@ -132,7 +132,10 @@ export interface TemporalDecorator<D extends TemporalDefaults = {}> {
   ): DecoratorByArguments<A>;
   /** A declared key, identified by the method's arguments. */
   <I extends Identity>(options: { key: Key<I> } & TtlOption<D>): DecoratorByParameters<I>;
-  (options: TemporalOptions<D>): AsyncMethodDecorator;
+  /** A string key, shared by every call or selected by `paramIndex` from the arguments. */
+  (options: TemporalOptions<D> & { paramIndex: number[] }): AsyncMethodDecorator;
+  /** A string key without `paramIndex`: one entry, so the method takes no arguments. */
+  (options: TemporalOptions<D> & { paramIndex?: undefined }): NoArgsAsyncMethodDecorator;
 }
 
 /** The decorator `persistent()` returns. */

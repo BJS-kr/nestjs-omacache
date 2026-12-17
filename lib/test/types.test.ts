@@ -11,6 +11,7 @@ import type {
   NoArgsAsyncMethodDecorator,
   PersistentDefaults,
   PersistentOptions,
+  TemporalDecorator,
   TemporalDefaults,
   TemporalOptions,
 } from "..";
@@ -48,6 +49,11 @@ export const neverCalled = () => {
       return id;
     }
 
+    @Temporal({ key: "r", ttl: MINUTE, paramIndex: [] })
+    async sharedOnPurpose(id: number) {
+      return id;
+    }
+
     @Temporal({ key: "e", ttl: MINUTE })
     promiseWithoutAsync(): Promise<number> {
       return Promise.resolve(1);
@@ -59,6 +65,12 @@ export const neverCalled = () => {
     @Temporal({ key: "f", ttl: MINUTE })
     syncTemporal() {
       return 1;
+    }
+
+    // @ts-expect-error a method with parameters needs paramIndex
+    @Temporal({ key: "q", ttl: MINUTE })
+    async withParameter(id: number) {
+      return id;
     }
 
     // @ts-expect-error a persistent cache needs a method that returns a promise
@@ -105,6 +117,11 @@ export const neverCalled = () => {
       return id;
     }
 
+    @cache({ kind: "temporal", key: "s", ttl: MINUTE })
+    async temporalWithParameter(id: number) {
+      return id;
+    }
+
     @cache({ kind: "persistent", key: "m", refreshIntervalSec: 60 })
     async persistent() {
       return 1;
@@ -140,7 +157,7 @@ export const neverCalled = () => {
   const temporalDefaults: TemporalDefaults = { ttl: MINUTE };
   const persistentDefaults: PersistentDefaults = { required: true };
   const bustTarget: BustTarget = { key: "o" };
-  const temporal: (options: TemporalOptions) => AsyncMethodDecorator = Temporal;
+  const temporal: TemporalDecorator = Temporal;
   const persistent: (options: PersistentOptions) => NoArgsAsyncMethodDecorator = Persistent;
 
   return {

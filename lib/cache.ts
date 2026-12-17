@@ -13,6 +13,7 @@ import {
   PersistentDefaults,
   TemporalDecorator,
   TemporalDefaults,
+  TemporalOptions,
 } from "./types";
 
 /** Left on every wrapped method so that `CacheModule` can find it. */
@@ -247,7 +248,11 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
     switch (options.kind) {
       case "temporal": {
         const { key, ttl, paramIndex } = options as CacheOptions<"temporal">;
-        return builders.temporal()({ key, ttl, paramIndex }) as LooseDecorator;
+        return builders.temporal()({
+          key,
+          ttl,
+          paramIndex,
+        } as TemporalOptions & { paramIndex: number[] }) as LooseDecorator;
       }
       case "persistent": {
         const { key, refreshIntervalSec } = options as CacheOptions<"persistent">;

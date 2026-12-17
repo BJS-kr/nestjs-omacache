@@ -2,13 +2,16 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import request from "supertest";
 import {
+  Body,
   Controller,
   Get,
   INestApplication,
   Injectable,
   ModuleMetadata,
   OnModuleInit,
+  Param,
   Post,
+  Put,
   Scope,
 } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
@@ -399,6 +402,39 @@ describe("CacheModule", () => {
     deepEqual((await http.get("/above").expect(200)).body, { calls: 1 });
     deepEqual((await http.get("/below").expect(200)).body, { calls: 2 });
     deepEqual((await http.get("/below").expect(200)).body, { calls: 2 });
+  });
+
+  it("reads and busts a declared key through controllers", async () => {
+    const cache = Cache();
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const Bust = cache.bust();
+    const user = cache.key<[id: string]>("user");
+    const names: Record<string, string> = { "1": "old" };
+    @Controller("users")
+    class Reads {
+      @Get(":id")
+      @Temporal({ key: user })
+      async find(@Param("id") id: string) {
+        return { name: names[id] };
+      }
+    }
+    @Controller("users")
+    class Writes {
+      @Put(":id")
+      @Bust({ key: user, by: (id: string) => [id] })
+      async rename(@Param("id") id: string, @Body() body: { name: string }) {
+        names[id] = body.name;
+      }
+    }
+    const app = await create({ controllers: [Reads, Writes] });
+    await app.init();
+    const http = request(app.getHttpServer());
+
+    deepEqual((await http.get("/users/1").expect(200)).body, { name: "old" });
+    names["1"] = "changed behind the cache";
+    deepEqual((await http.get("/users/1").expect(200)).body, { name: "old" });
+    await http.put("/users/1").send({ name: "new" }).expect(200);
+    deepEqual((await http.get("/users/1").expect(200)).body, { name: "new" });
   });
 
   it("caches each service method on its own", async () => {

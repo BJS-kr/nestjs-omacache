@@ -123,6 +123,267 @@ for (const fixture of storageFixtures) {
   });
 }
 
+for (const fixture of storageFixtures) {
+  describe(`decorators on declared keys: ${fixture.name}`, () => {
+    it("reads and busts through { key }", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Temporal = cache.temporal({ ttl: MINUTE });
+        const Bust = cache.bust();
+        const user = cache.key<[id: string]>("user");
+        const calls: string[] = [];
+        class Service {
+          @Temporal({ key: user })
+          async find(id: string) {
+            calls.push(id);
+            return `user-${id}`;
+          }
+
+          @Bust({ key: user, by: (id: string) => [id] })
+          async update(_id: string, _name: string) {}
+        }
+        const service = new Service();
+
+        await service.find("1");
+        await service.find("2");
+        await service.update("1", "new name");
+        equal(await service.find("1"), "user-1");
+        await service.find("2");
+
+        deepEqual(calls, ["1", "2", "1"]);
+      }));
+
+    it("busts through by from a value inside an argument", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Temporal = cache.temporal({ ttl: MINUTE });
+        const Bust = cache.bust();
+        const user = cache.key<[id: string]>("user");
+        const calls: string[] = [];
+        class Service {
+          @Temporal({ key: user })
+          async find(id: string) {
+            calls.push(id);
+            return `user-${id}`;
+          }
+
+          @Bust({ key: user, by: (dto: { id: string }) => [dto.id] })
+          async rename(_dto: { id: string; name: string }) {}
+        }
+        const service = new Service();
+
+        await service.find("1");
+        await service.find("2");
+        await service.rename({ id: "1", name: "new name" });
+        await service.find("1");
+        await service.find("2");
+
+        deepEqual(calls, ["1", "2", "1"]);
+      }));
+
+    it("busts every entry with all: true", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Temporal = cache.temporal({ ttl: MINUTE });
+        const Bust = cache.bust();
+        const user = cache.key<[id: string]>("user");
+        const calls: string[] = [];
+        class Service {
+          @Temporal({ key: user })
+          async find(id: string) {
+            calls.push(id);
+            return `user-${id}`;
+          }
+
+          @Bust({ key: user, all: true })
+          async reindex(_n: number) {}
+        }
+        const service = new Service();
+
+        await service.find("1");
+        await service.find("2");
+        await service.reindex(3);
+        await service.find("1");
+        await service.find("2");
+
+        deepEqual(calls, ["1", "2", "1", "2"]);
+      }));
+
+    it("meets string keys in both directions", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Temporal = cache.temporal({ ttl: MINUTE });
+        const Bust = cache.bust();
+        const user = cache.key<[id: string]>("user");
+        const calls: string[] = [];
+        class Declared {
+          @Temporal({ key: user })
+          async find(id: string) {
+            calls.push(`declared ${id}`);
+            return id;
+          }
+
+          @Bust({ key: user })
+          async update(_id: string) {}
+        }
+        class Named {
+          @Temporal({ key: "user", paramIndex: [0] })
+          async find(id: string) {
+            calls.push(`named ${id}`);
+            return id;
+          }
+
+          @Bust({ key: "user", paramIndex: [0] })
+          async update(_id: string) {}
+        }
+        const declared = new Declared();
+        const named = new Named();
+
+        await declared.find("1");
+        await named.find("1"); // the same entry: a hit
+        await named.update("1");
+        await declared.find("1");
+        await declared.update("1");
+        await named.find("1");
+
+        deepEqual(calls, ["declared 1", "declared 1", "named 1"]);
+      }));
+
+    it("busts each stacked key with the real arguments", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Temporal = cache.temporal({ ttl: MINUTE });
+        const Bust = cache.bust();
+        const user = cache.key<[id: string]>("user");
+        const feed = cache.key<[owner: string]>("feed");
+        type Dto = { id: string; owner: string };
+        const calls: string[] = [];
+        class Service {
+          @Temporal({ key: user })
+          async user(id: string) {
+            calls.push(`user ${id}`);
+            return id;
+          }
+
+          @Temporal({ key: feed })
+          async feed(owner: string) {
+            calls.push(`feed ${owner}`);
+            return owner;
+          }
+
+          @Bust({ key: user, by: (dto: Dto) => [dto.id] })
+          @Bust({ key: feed, by: (dto: Dto) => [dto.owner] })
+          async update(_dto: Dto) {}
+        }
+        const service = new Service();
+        const readAll = async () => {
+          await service.user("1");
+          await service.user("2");
+          await service.feed("a");
+          await service.feed("b");
+        };
+
+        await readAll();
+        await service.update({ id: "1", owner: "a" });
+        await readAll();
+
+        deepEqual(calls, ["user 1", "user 2", "feed a", "feed b", "user 1", "feed a"]);
+      }));
+
+    it("reads a persistent declared key", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Persistent = cache.persistent();
+        const Bust = cache.bust();
+        const config = cache.key("config");
+        let n = 0;
+        class Service {
+          @Persistent({ key: config })
+          async config() {
+            return ++n;
+          }
+
+          @Bust({ key: config })
+          async update() {}
+        }
+        const service = new Service();
+
+        equal(await service.config(), 1);
+        equal(await service.config(), 1);
+        await service.update();
+        equal(await service.config(), 2);
+        equal(await service.config(), 2);
+      }));
+  });
+}
+
+describe("decorators on declared keys", () => {
+  it("stops a bust before the write when by throws", async () => {
+    const cache = Cache();
+    const Bust = cache.bust();
+    const user = cache.key<[id: string]>("user");
+    let writes = 0;
+    class Service {
+      @Bust({
+        key: user,
+        by: (_id: string): [string] => {
+          throw new Error("no id");
+        },
+      })
+      async update(_id: string) {
+        writes++;
+      }
+    }
+
+    await rejects(new Service().update("1"), /no id/);
+    equal(writes, 0);
+  });
+
+  it("rejects a by that returns something other than an array", async () => {
+    const cache = Cache();
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const user = cache.key<[id: string]>("user");
+    class Service {
+      @Temporal({ key: user, by: (() => "1") as any })
+      async find(id: string) {
+        return id;
+      }
+    }
+
+    await rejects(new Service().find("1"), (error: Error) => {
+      ok(error instanceof TypeError);
+      ok(error.message.includes('key "user"'), error.message);
+      return true;
+    });
+  });
+
+  it("accepts a key from another Cache() on the same storage and refuses one from another storage", () => {
+    const storage = new DefaultStorage();
+    const user = Cache({ storage }).key<[string]>("user");
+    const sameStorage = Cache({ storage }).temporal({ ttl: MINUTE });
+    const otherStorage = Cache().temporal({ ttl: MINUTE });
+
+    doesNotThrow(() => {
+      class Service {
+        @sameStorage({ key: user })
+        async find(id: string) {
+          return id;
+        }
+      }
+      return Service;
+    });
+    throws(() => {
+      class Service {
+        @otherStorage({ key: user })
+        async find(id: string) {
+          return id;
+        }
+      }
+      return Service;
+    }, /declared on another storage/);
+  });
+});
+
 describe("direct bust on a failing storage", () => {
   let logs: RecordedLogs;
   beforeEach(() => {

@@ -6,12 +6,17 @@ export type { Identity, Key } from "./key";
 export * from "./time.constants";
 export type {
   AsyncMethodDecorator,
+  BustDecorator,
   BustOptions,
   BustTarget,
+  DecoratorByArguments,
+  DecoratorByParameters,
   ICacheStorage,
   NoArgsAsyncMethodDecorator,
+  PersistentDecorator,
   PersistentDefaults,
   PersistentOptions,
+  TemporalDecorator,
   TemporalDefaults,
   TemporalOptions,
 } from "./types";

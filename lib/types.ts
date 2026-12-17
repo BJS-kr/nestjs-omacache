@@ -1,3 +1,5 @@
+import type { Identity, Key } from "./key";
+
 // The options of the deprecated `cache({ kind, ... })` form, as in 1.x.
 type CacheOptionSchema = {
   temporal: { ttl: number; paramIndex?: number[] };
@@ -33,12 +35,17 @@ export interface ICacheStorage {
 
 export type TemporalDefaults = { ttl?: number };
 
+/** Required unless the defaults of `temporal()` provide it. */
+type TtlOption<D extends TemporalDefaults> = D extends { ttl: number }
+  ? { ttl?: number }
+  : { ttl: number };
+
 /** `ttl` may be left out exactly when the defaults of `temporal()` provide it. */
 export type TemporalOptions<D extends TemporalDefaults = {}> = {
   key: string;
   /** Positions of the arguments that tell one entry from another. */
   paramIndex?: number[];
-} & (D extends { ttl: number } ? { ttl?: number } : { ttl: number });
+} & TtlOption<D>;
 
 /** A cached method always returns a promise, so the method it wraps must too. */
 export type AsyncMethodDecorator = <T extends (...args: any[]) => Promise<any>>(
@@ -63,7 +70,8 @@ export type BustOptions = BustTarget & {
 export type PersistentDefaults = { required?: boolean };
 
 export type PersistentOptions = {
-  key: string;
+  /** A declared key must have no identity: a persistent cache holds one value. */
+  key: string | Key<[]>;
   /** Milliseconds between refreshes. Without it the value is only replaced by a bust. */
   refreshInterval?: number;
   /** With `CacheModule`: the application does not start unless the key is filled. */
@@ -78,3 +86,68 @@ export type NoArgsAsyncMethodDecorator = <T extends () => Promise<any>>(
   propertyKey: string | symbol,
   descriptor: TypedPropertyDescriptor<T>
 ) => void;
+
+/**
+ * What a decorator is checked against when it does not fit the method: an
+ * object with one property, named after the mismatch, that no descriptor has.
+ */
+type Mismatch<Message extends string> = { [M in Message]: never };
+
+type AsyncMethod = (...args: any[]) => Promise<any>;
+
+/**
+ * A decorator on a declared key without `by`: the method's parameters are
+ * the identity, each assignable to it both ways.
+ */
+export type DecoratorByParameters<I extends Identity> = <T extends AsyncMethod>(
+  target: object,
+  propertyKey: string | symbol,
+  descriptor: TypedPropertyDescriptor<T> &
+    ([Parameters<T>] extends [[...I]]
+      ? [[...I]] extends [Parameters<T>]
+        ? unknown
+        : Mismatch<"the method's parameters are not the identity of the key: add `by`">
+      : Mismatch<"the method's parameters are not the identity of the key: add `by`">)
+) => void;
+
+/**
+ * A decorator on a declared key with `by`: `by` must accept the method's
+ * arguments. Compared as tuples rather than as functions, so that it holds
+ * without `strictFunctionTypes` as well.
+ */
+export type DecoratorByArguments<A extends any[]> = <T extends AsyncMethod>(
+  target: object,
+  propertyKey: string | symbol,
+  descriptor: TypedPropertyDescriptor<T> &
+    ([Parameters<T>] extends [[...A, ...unknown[]]]
+      ? unknown
+      : Mismatch<"`by` cannot take the method's arguments">)
+) => void;
+
+/** The decorator `temporal()` returns. */
+export interface TemporalDecorator<D extends TemporalDefaults = {}> {
+  /** A declared key, identified by what `by` returns from the method's arguments. */
+  <I extends Identity, A extends any[]>(
+    options: { key: Key<I>; by: (...args: A) => I } & TtlOption<D>
+  ): DecoratorByArguments<A>;
+  /** A declared key, identified by the method's arguments. */
+  <I extends Identity>(options: { key: Key<I> } & TtlOption<D>): DecoratorByParameters<I>;
+  (options: TemporalOptions<D>): AsyncMethodDecorator;
+}
+
+/** The decorator `persistent()` returns. */
+export type PersistentDecorator = (options: PersistentOptions) => NoArgsAsyncMethodDecorator;
+
+/** The decorator `bust()` returns. */
+export interface BustDecorator {
+  /** Busts every entry of a declared key. */
+  <I extends Identity>(options: { key: Key<I>; all: true }): AsyncMethodDecorator;
+  /** Busts the entry of a declared key that `by` returns from the method's arguments. */
+  <I extends Identity, A extends any[]>(options: {
+    key: Key<I>;
+    by: (...args: A) => I;
+  }): DecoratorByArguments<A>;
+  /** Busts the entry of a declared key that the method's arguments identify. */
+  <I extends Identity>(options: { key: Key<I> }): DecoratorByParameters<I>;
+  (options: BustOptions): AsyncMethodDecorator;
+}

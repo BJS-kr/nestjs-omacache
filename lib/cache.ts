@@ -2,19 +2,17 @@ import "reflect-metadata";
 import { CACHE } from "./constants";
 import { DefaultStorage } from "./default.storage";
 import { CacheEngine } from "./engine";
-import { createKey, Identity, Key, KeyName } from "./key";
-import { serializeArgs } from "./serialize";
+import { createKey, engineOf, Identity, Key, KeyName } from "./key";
+import { serializeArgs, serializeValues } from "./serialize";
 import {
-  AsyncMethodDecorator,
-  BustOptions,
+  BustDecorator,
   CacheKind,
   CacheOptions,
   ICacheStorage,
-  NoArgsAsyncMethodDecorator,
+  PersistentDecorator,
   PersistentDefaults,
-  PersistentOptions,
+  TemporalDecorator,
   TemporalDefaults,
-  TemporalOptions,
 } from "./types";
 
 /** Left on every wrapped method so that `CacheModule` can find it. */
@@ -55,6 +53,48 @@ const isUsableTtl = (ttl: unknown): ttl is number =>
 /** Above this a Node timer fires every millisecond instead. */
 const LONGEST_TIMER = 2 ** 31 - 1;
 
+/** How an entry is named and told apart, from options of either key form. */
+interface EntryOptions {
+  key: string | Key<Identity>;
+  paramIndex?: number[];
+  by?: (...args: any[]) => unknown;
+}
+
+/**
+ * The key's name and the function that turns a call's arguments into the
+ * argument text of its entry. A declared key must be on `engine`.
+ */
+const identify = (
+  engine: CacheEngine,
+  { key, paramIndex, by }: EntryOptions
+): { name: string; argsText: (args: unknown[]) => string } => {
+  if (typeof key === "string") {
+    return { name: key, argsText: (args) => serializeArgs(key, args, paramIndex) };
+  }
+
+  const { name } = key;
+  if (engineOf(key) !== engine) {
+    throw new Error(`Key "${name}" was declared on another storage.`);
+  }
+
+  if (!by) {
+    // The arguments as passed: under another decorator the method is a
+    // wrapper whose length says nothing about its parameters.
+    return { name, argsText: (args) => serializeValues(name, args, (i) => `argument ${i}`) };
+  }
+
+  return {
+    name,
+    argsText: (args) => {
+      const identity = by(...args);
+      if (!Array.isArray(identity)) {
+        throw new TypeError(`by of key "${name}" must return an array.`);
+      }
+      return serializeValues(name, identity, (i) => `element ${i} of what by returned`);
+    },
+  };
+};
+
 const ownerOf = (target: object, propertyKey: string | symbol): string => {
   const owner = typeof target === "function" ? target : target.constructor;
   return `${owner.name}.${String(propertyKey)}`;
@@ -66,25 +106,21 @@ export interface CacheBuilders {
    * milliseconds. `defaults.ttl` applies to every decorator that does not
    * give its own.
    */
-  temporal<D extends TemporalDefaults = {}>(
-    defaults?: D
-  ): (options: TemporalOptions<D>) => AsyncMethodDecorator;
+  temporal<D extends TemporalDefaults = {}>(defaults?: D): TemporalDecorator<D>;
 
   /**
    * Builds the decorator for persistent caches: one value per key, kept until
    * it is refreshed or busted. `defaults.required` applies to every decorator
    * that does not give its own.
    */
-  persistent(
-    defaults?: PersistentDefaults
-  ): (options: PersistentOptions) => NoArgsAsyncMethodDecorator;
+  persistent(defaults?: PersistentDefaults): PersistentDecorator;
 
   /**
    * Builds the decorator for methods that change the data behind a cache.
    * The entries are busted after the method has finished, whether it
    * returned or threw, and the bust is complete when the call returns.
    */
-  bust(): (options: BustOptions) => AsyncMethodDecorator;
+  bust(): BustDecorator;
 
   /**
    * Declares a key on this cache's storage. `I` is its identity, what tells
@@ -113,6 +149,11 @@ type LooseDecorator = (
   descriptor: PropertyDescriptor
 ) => void;
 
+/** What the builders' decorators take, of every overload. */
+type AnyTemporalOptions = EntryOptions & { ttl?: number };
+type AnyBustTarget = EntryOptions & { all?: boolean; bustAllChildren?: boolean };
+type AnyBustOptions = AnyBustTarget & { addition?: AnyBustTarget[] };
+
 /**
  * Creates the cache decorators for one storage. Without a storage, an
  * in-memory `DefaultStorage` is used.
@@ -121,27 +162,28 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
   const engine = CacheEngine.for(config?.storage ?? new DefaultStorage());
 
   const builders: CacheBuilders = {
-    temporal: (defaults) => (options) => {
-      const { key, paramIndex } = options;
-      const ttl = options.ttl ?? defaults?.ttl;
-      if (!isUsableTtl(ttl)) {
-        throw new Error(
-          `Temporal cache "${key}" needs a ttl: a positive number of milliseconds, given on the decorator or as a default of temporal().`
-        );
-      }
+    temporal: <D extends TemporalDefaults = {}>(defaults?: D) =>
+      ((options: AnyTemporalOptions): LooseDecorator => {
+        const { name: key, argsText } = identify(engine, options);
+        const ttl = options.ttl ?? defaults?.ttl;
+        if (!isUsableTtl(ttl)) {
+          throw new Error(
+            `Temporal cache "${key}" needs a ttl: a positive number of milliseconds, given on the decorator or as a default of temporal().`
+          );
+        }
 
-      return (_target, _propertyKey, descriptor) => {
-        wrap(descriptor, { kind: "temporal", key, engine }, (original) =>
-          async function (this: unknown, ...args: unknown[]) {
-            const argsText = serializeArgs(key, args, paramIndex);
-            return engine.read(key, argsText, ttl, () => original.apply(this, args));
-          }
-        );
-      };
-    },
+        return (_target, _propertyKey, descriptor) => {
+          wrap(descriptor, { kind: "temporal", key, engine }, (original) =>
+            async function (this: unknown, ...args: unknown[]) {
+              return engine.read(key, argsText(args), ttl, () => original.apply(this, args));
+            }
+          );
+        };
+      }) as TemporalDecorator<D>,
 
     persistent: (defaults) => (options) => {
-      const { key, refreshInterval } = options;
+      const { refreshInterval } = options;
+      const { name: key } = identify(engine, options);
       const required = options.required ?? defaults?.required ?? false;
       if (
         refreshInterval !== undefined &&
@@ -170,29 +212,33 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
       };
     },
 
-    bust: () => (options) => {
-      const targets = [options, ...(options.addition ?? [])];
+    bust: () =>
+      ((options: AnyBustOptions): LooseDecorator => {
+        const targets = [options, ...(options.addition ?? [])].map((target) => ({
+          ...identify(engine, target),
+          all: !!(target.all ?? target.bustAllChildren),
+        }));
 
-      return (_target, _propertyKey, descriptor) => {
-        wrap(descriptor, { kind: "bust", key: options.key, engine }, (original) =>
-          async function (this: unknown, ...args: unknown[]) {
-            // Before the original runs: an argument that cannot be identified
-            // must not surface after the write has happened.
-            const busts = targets.map(({ key, paramIndex, bustAllChildren }) => ({
-              key,
-              all: !!bustAllChildren,
-              argsText: bustAllChildren ? "" : serializeArgs(key, args, paramIndex),
-            }));
+        return (_target, _propertyKey, descriptor) => {
+          wrap(descriptor, { kind: "bust", key: targets[0].name, engine }, (original) =>
+            async function (this: unknown, ...args: unknown[]) {
+              // Before the original runs: an argument that cannot be identified
+              // must not surface after the write has happened.
+              const busts = targets.map(({ name, all, argsText }) => ({
+                key: name,
+                all,
+                argsText: all ? "" : argsText(args),
+              }));
 
-            try {
-              return await original.apply(this, args);
-            } finally {
-              await Promise.all(busts.map((bust) => engine.bust(bust)));
+              try {
+                return await original.apply(this, args);
+              } finally {
+                await Promise.all(busts.map((bust) => engine.bust(bust)));
+              }
             }
-          }
-        );
-      };
-    },
+          );
+        };
+      }) as BustDecorator,
 
     key: <I extends Identity = []>(name: KeyName<I>) => createKey<I>(name as string, engine),
   };

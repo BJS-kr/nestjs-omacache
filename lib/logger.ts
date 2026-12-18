@@ -10,7 +10,8 @@ export type FailureKind =
   | "refillAfterBust"
   | "requiredWithoutModule"
   | "deadline"
-  | "notProvided";
+  | "notProvided"
+  | "notProvidedBust";
 
 const MESSAGES: Record<FailureKind, (key: string, storage?: string) => string> = {
   read: (key) =>
@@ -30,6 +31,8 @@ const MESSAGES: Record<FailureKind, (key: string, storage?: string) => string> =
     `Key "${key}" has been computing for longer than its deadline. New callers compute again; callers already waiting keep waiting.`,
   notProvided: (key, storage) =>
     `Key "${key}" uses storage "${storage}", which is not provided yet. The original method was called without caching.`,
+  notProvidedBust: (key, storage) =>
+    `Key "${key}" uses storage "${storage}", which is not provided yet. The bust was skipped.`,
   requiredWithoutModule: (key) =>
     `Key "${key}" is required, but CacheModule is not imported. It was not filled at startup.`,
 };
@@ -80,7 +83,7 @@ export class FailureLog {
       this.recent.set(id, { loggedAt: now, leftOut: 0 });
     }
 
-    if (kind === "requiredWithoutModule" || kind === "deadline" || kind === "notProvided") {
+    if (kind === "requiredWithoutModule" || kind === "deadline" || kind === "notProvided" || kind === "notProvidedBust") {
       this.logger.warn(message);
     } else {
       this.logger.error(message, describeCause(cause));

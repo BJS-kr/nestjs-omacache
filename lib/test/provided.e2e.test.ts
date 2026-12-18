@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
-import { INestApplication, Injectable, Module, ModuleMetadata } from "@nestjs/common";
+import {
+  BeforeApplicationShutdown,
+  INestApplication,
+  Injectable,
+  Module,
+  ModuleMetadata,
+} from "@nestjs/common";
 import { Test, TestingModuleBuilder } from "@nestjs/testing";
 import { Cache } from "../cache";
 import { CacheModule } from "../cache.module";
 import { DefaultStorage } from "../default.storage";
 import { failureMessage } from "../logger";
-import { cacheStorageToken } from "../provided.storage";
+import { cacheStorageToken, providedStorage } from "../provided.storage";
 import { RecordedLogs, recordLogs } from "./support/recording-logger";
 
 const MINUTE = 60_000;
@@ -164,6 +170,99 @@ describe("CacheModule.forRootAsync", () => {
     equal(app.get(Service).calls, 1);
     ok(storage.sets > 0);
     equal(await app.get(Service).config(), 1);
+  });
+
+  it("still busts while the application shuts down, before its server has closed", async () => {
+    const name = freshName();
+    const cache = Cache({ storage: name });
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const Bust = cache.bust();
+    const storage = new CountingStorage();
+    const db = { value: "old" };
+    @Injectable()
+    class Service implements BeforeApplicationShutdown {
+      @Temporal({ key: "value" })
+      async read() {
+        return db.value;
+      }
+      @Bust({ key: "value" })
+      async write() {
+        db.value = "new";
+      }
+      // As a request still being served while the server drains.
+      async beforeApplicationShutdown() {
+        await this.write();
+      }
+    }
+    const app = await create({
+      imports: [CacheModule.forRootAsync({ storages: { [name]: { useFactory: () => storage } } })],
+      providers: [Service],
+    });
+    await app.init();
+    const service = app.get(Service);
+    equal(await service.read(), "old");
+
+    await app.close();
+
+    providedStorage(name).plug(storage);
+    equal(await service.read(), "new");
+    providedStorage(name).unplug(storage);
+    deepEqual(logs.warnings, []);
+  });
+
+  it("starts with CacheModule imported as well as forRootAsync, filling each persistent key once", async () => {
+    const name = freshName();
+    const Persistent = Cache({ storage: name }).persistent({ required: true });
+    @Injectable()
+    class Service {
+      calls = 0;
+      @Persistent({ key: "config" })
+      async config() {
+        return ++this.calls;
+      }
+    }
+    @Module({ imports: [CacheModule], providers: [Service], exports: [Service] })
+    class FeatureModule {}
+    const app = await create({
+      imports: [
+        CacheModule.forRootAsync({ storages: { [name]: { useFactory: () => new DefaultStorage() } } }),
+        FeatureModule,
+      ],
+    });
+
+    await app.init();
+
+    equal(app.get(Service).calls, 1);
+  });
+
+  it("returns a name to the storage of an application still alive when another one closes", async () => {
+    const name = freshName();
+    const Temporal = Cache({ storage: name }).temporal({ ttl: MINUTE });
+    const first = new CountingStorage();
+    const second = new CountingStorage();
+    @Injectable()
+    class Service {
+      @Temporal({ key: "stats" })
+      async stats() {
+        return 1;
+      }
+    }
+    const build = (storage: CountingStorage) =>
+      create({
+        imports: [CacheModule.forRootAsync({ storages: { [name]: { useFactory: () => storage } } })],
+        providers: [Service],
+      });
+    const a = await build(first);
+    await a.init();
+    const b = await build(second);
+    await b.init();
+
+    await b.close();
+    await a.get(Service).stats();
+
+    ok(first.sets > 0);
+    equal(second.sets, 0);
+    deepEqual(logs.warnings, []);
   });
 
   it("fails startup when a decorator uses a storage name that is not provided", async () => {

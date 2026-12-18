@@ -44,7 +44,10 @@ describe("a storage provided by name", () => {
     await user.bustAll();
 
     equal(calls, 2);
-    deepEqual(logs.warnings, [failureMessage("notProvided", "user", name)]);
+    deepEqual(logs.warnings, [
+      failureMessage("notProvided", "user", name),
+      failureMessage("notProvidedBust", "user", name),
+    ]);
     deepEqual(logs.errors, []);
   });
 
@@ -61,11 +64,11 @@ describe("a storage provided by name", () => {
     const service = new Service();
     const slot = providedStorage(name);
 
-    slot.plug(new DefaultStorage());
+    const unplug = slot.plug(new DefaultStorage());
     equal(await service.stats(), 1);
     equal(await service.stats(), 1);
 
-    slot.unplug();
+    unplug();
     equal(await service.stats(), 2);
     equal(await service.stats(), 3);
   });
@@ -87,7 +90,7 @@ describe("a storage provided by name", () => {
       }
     }
     const service = new Service();
-    providedStorage(name).plug(null);
+    const unplug = providedStorage(name).plug(null);
 
     equal(await service.stats(), 1);
     equal(await service.stats(), 2);
@@ -95,7 +98,7 @@ describe("a storage provided by name", () => {
     equal(await service.config(), 4);
     deepEqual(logs.warnings, []);
     deepEqual(logs.errors, []);
-    providedStorage(name).unplug();
+    unplug();
   });
 
   it("shares keys among the Cache() calls of one name", () => {

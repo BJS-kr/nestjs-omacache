@@ -54,12 +54,12 @@ CacheModule.forRootAsync({
 
 - Each storage is a provider under `cacheStorageToken(name)` (exported), so a test writes `.overrideProvider(cacheStorageToken("main")).useValue(new DefaultStorage())`.
 - The factory may return `null`: caching is off for that name. Methods run as if undecorated, busts do nothing, and nothing is logged.
-- The module is global, like the plain `CacheModule`, which stays usable as before for storage objects.
+- The module is not global, like the plain `CacheModule`, which stays usable as before for storage objects; it exports nothing, so nothing needs it to be.
 
 ### Lifecycle
 
 - The storages are plugged when `CacheService` is constructed (its constructor injects them), which is before any `onApplicationBootstrap`, so persistent fills at startup use the provided storage.
-- They are unplugged in `onModuleDestroy`.
+- They are unplugged in `onApplicationShutdown`, after the server has stopped, so busts made while it drains are not lost. Each application's plug is stacked: when one of two applications closes, the other's storage is used again.
 - At bootstrap, a name used by a `Cache()` but not provided by any `forRootAsync` fails startup: `Storage "mian" is used by Cache() but not provided to CacheModule.forRootAsync.`
 
 ### Before a storage is plugged (decided: pass through with a warning)

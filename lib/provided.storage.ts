@@ -7,10 +7,17 @@ import { ICacheStorage } from "./types";
  * engine, the declared keys and the persistent keys.
  */
 export class ProvidedStorage implements ICacheStorage {
-  /** `undefined`: not provided yet. `null`: caching turned off. */
-  private target: ICacheStorage | null | undefined;
+  /**
+   * What is plugged in, latest last: one entry per application that provides
+   * this name. `null` turns caching off. Empty: not provided.
+   */
+  private readonly plugs: { storage: ICacheStorage | null }[] = [];
 
   constructor(readonly name: string) {}
+
+  private get target(): ICacheStorage | null | undefined {
+    return this.plugs.at(-1)?.storage;
+  }
 
   /** Whether calls on this storage reach a real one. */
   get state(): "unplugged" | "off" | "on" {
@@ -18,14 +25,24 @@ export class ProvidedStorage implements ICacheStorage {
     return this.target === null ? "off" : "on";
   }
 
-  /** Plugs the storage in, or turns caching off with `null`. */
-  plug(storage: ICacheStorage | null): void {
-    this.target = storage;
+  /**
+   * Plugs the storage in, or turns caching off with `null`, until the
+   * returned function is called. Then the storage plugged before it, if any
+   * is still plugged, is used again.
+   */
+  plug(storage: ICacheStorage | null): () => void {
+    const entry = { storage };
+    this.plugs.push(entry);
+    return () => {
+      const at = this.plugs.indexOf(entry);
+      if (at >= 0) this.plugs.splice(at, 1);
+    };
   }
 
-  /** Back to not provided, unless `storage` is given and is no longer the one plugged. */
-  unplug(storage?: ICacheStorage | null): void {
-    if (storage === undefined || this.target === storage) this.target = undefined;
+  /** Takes out the latest plug of `storage`. */
+  unplug(storage: ICacheStorage | null): void {
+    const at = this.plugs.map((entry) => entry.storage).lastIndexOf(storage);
+    if (at >= 0) this.plugs.splice(at, 1);
   }
 
   // Only called while plugged: the engine passes through otherwise.

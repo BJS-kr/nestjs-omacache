@@ -374,10 +374,10 @@ export class AppModule {}
 - Several storages: `CacheModule.forRootAsync({ imports, storages: { main: { inject, useFactory }, local: { useFactory } } })`, with `Cache({ storage: "main" })` and so on. `useFactory` alone provides the storage named `"default"`.
 - Tests replace a storage like any provider: `.overrideProvider(cacheStorageToken("main")).useValue(new DefaultStorage())`. `cacheStorageToken()` is the token of `"default"`.
 - A factory that returns `null` turns caching off for that name: methods run as if undecorated, busts do nothing, nothing is logged. `useFactory: (config) => (config.get("CACHE") === "off" ? null : new IoredisStorage(...))`.
-- The storage is plugged in when `CacheModule` is created, before any persistent fill, and taken out when the application closes. Closing its client stays with whoever created it.
-- Until a name is provided, as in a unit test that creates a service with `new` or in another provider's `onModuleInit`, its methods run without caching, busts do nothing, and a warning is logged, at most once per 10 seconds per key: `Key "user" uses storage "main", which is not provided yet. The original method was called without caching.`
+- The storage is plugged in when `CacheModule` is created, before any persistent fill, and taken out last when the application closes, after its server has stopped taking requests, so busts made while it drains still reach the storage. Close its client in `onApplicationShutdown` or later; closing it stays with whoever created it.
+- Until a name is provided, as in a unit test that creates a service with `new` or in another provider's `onModuleInit`, its methods run without caching, busts do nothing, and a warning is logged, at most once per 10 seconds per key: `Key "user" uses storage "main", which is not provided yet. The original method was called without caching.` (for a bust: `The bust was skipped.`)
 - A name used by a decorator in the application but provided by no `forRootAsync` fails startup: `Storage "mian" is used by Cache() but not provided to CacheModule.forRootAsync.`
-- `forRootAsync` replaces `imports: [CacheModule]`; import one or the other.
+- `forRootAsync` goes in the root module. Feature modules that already import `CacheModule` can keep doing so.
 
 ### In memory
 
@@ -507,7 +507,7 @@ One more line is a warning, not a failure: `Key "config" is required, but CacheM
 - **Storing is not waited for.** The call that computed a result returns it before the storage has confirmed the store.
 - **`refreshInterval` and a finite `deadline` are at most 2,147,483,647 ms** (about 24 days), the longest a Node.js timer can be.
 - **A deadline does not stop the method.** A promise cannot be cancelled: a computation past its deadline keeps running, and so does whatever it holds (a connection, a query). Bound the calls your method makes with their own timeouts.
-- **A storage name is one storage per process.** Two applications alive in one process (parallel e2e tests) that both provide `"main"` share it: the one created last is used until it closes.
+- **A storage name is one storage per process.** Two applications alive in one process (parallel e2e tests) that both provide `"main"` share it: the one created last is used, and when it closes the other's is used again. They also share persistent keys: closing either stops the refreshes of both.
 - **Decorators are the legacy TypeScript ones** (`experimentalDecorators`), like NestJS's own.
 
 ## Deprecated: `kind` among the options

@@ -104,11 +104,14 @@ export class CacheEngine {
    * `CacheModule` and is not plugged in, or is turned off. Not plugged in is
    * logged, so a missing `forRootAsync` does not go unnoticed.
    */
-  private passesThrough(key: string, log = true): boolean {
+  private passesThrough(
+    key: string,
+    log: "notProvided" | "notProvidedBust" | false = "notProvided"
+  ): boolean {
     if (!(this.storage instanceof ProvidedStorage)) return false;
     const { state, name } = this.storage;
     if (state === "on") return false;
-    if (state === "unplugged" && log) this.log.report("notProvided", key, undefined, name);
+    if (state === "unplugged" && log) this.log.report(log, key, undefined, name);
     return true;
   }
 
@@ -229,7 +232,7 @@ export class CacheEngine {
    */
   async bust(target: { key: string; all: boolean; argsText: string }): Promise<void> {
     const { key, all, argsText } = target;
-    if (this.passesThrough(key)) return;
+    if (this.passesThrough(key, "notProvidedBust")) return;
     const persistent = this.persistents.get(key);
     try {
       if (all || persistent) {

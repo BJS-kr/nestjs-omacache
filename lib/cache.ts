@@ -24,6 +24,23 @@ export interface CacheMetadata {
 
 type Method = (this: unknown, ...args: any[]) => unknown;
 
+/** On every wrapper: the method as written, under any number of wrappers. */
+const SOURCE = Symbol("omacache:source");
+
+/** The method as written, before any of this library's wrappers. */
+const sourceOf = (method: Method): Method => Reflect.getMetadata(SOURCE, method) ?? method;
+
+/**
+ * Whether the method's parameter list, as the runtime prints it, has a rest
+ * parameter. A false positive only refuses a decorator that `by` would fix.
+ */
+const hasRestParameter = (method: Method): boolean => {
+  const text = Function.prototype.toString.call(method);
+  const open = text.indexOf("(");
+  const close = text.indexOf(")", open);
+  return open >= 0 && close > open && text.slice(open + 1, close).includes("...");
+};
+
 /**
  * Replaces the method on the descriptor with `build(original)`. Metadata that
  * other decorators already put on the original is carried over, so the order
@@ -41,6 +58,7 @@ const wrap = (
     Reflect.defineMetadata(metadataKey, Reflect.getMetadata(metadataKey, original), wrapper);
   }
   Object.defineProperty(wrapper, "name", { value: original.name, configurable: true });
+  Reflect.defineMetadata(SOURCE, sourceOf(original), wrapper);
   Reflect.defineMetadata(CACHE, metadata, wrapper);
 
   descriptor.value = wrapper;
@@ -63,6 +81,13 @@ interface EntryOptions {
 /** Turns a call's arguments into the argument text of its entry. */
 type ArgsText = (args: unknown[]) => string;
 
+/** Where a decorator is: what `argsText` needs to know about the method. */
+interface DecoratedMethod {
+  target: object;
+  propertyKey: string | symbol;
+  method: Method;
+}
+
 /**
  * The number of parameters the method declares, from the metadata
  * `emitDecoratorMetadata` leaves; `undefined` without it. Read from the
@@ -82,7 +107,7 @@ const parameterCount = (target: object, propertyKey: string | symbol): number | 
 const identify = (
   engine: CacheEngine,
   { key, paramIndex, by, all }: EntryOptions & { all?: boolean }
-): { name: string; argsText: (target: object, propertyKey: string | symbol) => ArgsText } => {
+): { name: string; argsText: (decorated: DecoratedMethod) => ArgsText } => {
   if (typeof key === "string") {
     // Only through options whose type was not checked, as with a variable.
     if (by) throw new Error(`\`by\` needs a declared key: key "${key}" is a string.`);
@@ -105,8 +130,14 @@ const identify = (
     // Without the metadata, every argument as passed.
     return {
       name,
-      argsText: (target, propertyKey) => {
+      argsText: ({ target, propertyKey, method }) => {
         const count = parameterCount(target, propertyKey);
+        // The metadata counts a rest parameter as one.
+        if (count !== undefined && hasRestParameter(sourceOf(method))) {
+          throw new Error(
+            `Key "${name}" cannot identify ${ownerOf(target, propertyKey)} by its arguments: it has a rest parameter. Give \`by\`.`
+          );
+        }
         return (args) => {
           const identity = count === undefined ? args : args.slice(0, count);
           return serializeValues(name, identity, (i) => `argument ${i}`);
@@ -205,7 +236,7 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
         }
 
         return (target, propertyKey, descriptor) => {
-          const argsText = argsTextFor(target, propertyKey);
+          const argsText = argsTextFor({ target, propertyKey, method: descriptor.value });
           wrap(descriptor, { kind: "temporal", key, engine }, (original) =>
             async function (this: unknown, ...args: unknown[]) {
               return engine.read(key, argsText(args), ttl, () => original.apply(this, args));
@@ -256,7 +287,8 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
           const busts = targets.map(({ name, all, argsText }) => ({
             name,
             all,
-            argsText: argsText(target, propertyKey),
+            // A bust of every entry does not read the arguments.
+            argsText: all ? () => "" : argsText({ target, propertyKey, method: descriptor.value }),
           }));
           wrap(descriptor, { kind: "bust", key: busts[0].name, engine }, (original) =>
             async function (this: unknown, ...args: unknown[]) {
@@ -265,7 +297,7 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
               const entries = busts.map(({ name, all, argsText }) => ({
                 key: name,
                 all,
-                argsText: all ? "" : argsText(args),
+                argsText: argsText(args),
               }));
 
               try {

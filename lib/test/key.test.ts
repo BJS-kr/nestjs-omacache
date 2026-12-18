@@ -451,6 +451,59 @@ describe("decorators on declared keys", () => {
     deepEqual(calls, ["find 1", "find 2", "stats", "find 1", "stats"]);
   });
 
+  it("refuses { key } without by on a method with a rest parameter", () => {
+    const cache = Cache();
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const Bust = cache.bust();
+    const pair = cache.key<[org: string, id: string]>("pair");
+
+    // The metadata counts a rest parameter as one, so only the first argument
+    // would identify the entry: find("o", "1") and find("o", "2") would share it.
+    throws(() => {
+      class Service {
+        @Temporal({ key: pair })
+        async find(...args: [org: string, id: string]) {
+          return args;
+        }
+      }
+      return Service;
+    }, /Key "pair" cannot identify Service\.find by its arguments: it has a rest parameter\. Give `by`\./);
+
+    throws(() => {
+      class Service {
+        @Bust({ key: pair })
+        @Bust({ key: cache.key("other"), all: true })
+        async update(org: string, ...rest: [id: string]) {
+          return [org, ...rest];
+        }
+      }
+      return Service;
+    }, /Key "pair" cannot identify Service\.update/);
+  });
+
+  it("identifies a method with a rest parameter through by", async () => {
+    const cache = Cache();
+    const Temporal = cache.temporal({ ttl: MINUTE });
+    const pair = cache.key<[org: string, id: string]>("pair");
+    const calls: string[] = [];
+    class Service {
+      @Temporal({ key: pair, by: (org: string, id: string) => [org, id] })
+      async find(...args: [org: string, id: string]) {
+        calls.push(args.join("/"));
+        return args;
+      }
+    }
+    const service = new Service();
+
+    await service.find("o", "1");
+    await service.find("o", "2");
+    await service.find("o", "1");
+    await pair.bust("o", "2");
+    await service.find("o", "2");
+
+    deepEqual(calls, ["o/1", "o/2", "o/2"]);
+  });
+
   it("identifies { key } by every argument when the method has no parameter metadata", async () => {
     const cache = Cache();
     const Temporal = cache.temporal({ ttl: MINUTE });

@@ -40,6 +40,10 @@ _Avoid_: permanent cache, startup cache, set-on-start cache
 How long callers of an entry share one computation of it. A computation that runs longer is no longer joined, and a persistent fill that runs longer is abandoned; neither is cancelled.
 _Avoid_: timeout (nothing is rejected or stopped)
 
+**Provided storage**:
+A storage named in `Cache({ storage: name })` and built by `CacheModule.forRootAsync`. Until it is provided, the methods of its caches run without caching.
+_Avoid_: lazy storage, async storage
+
 **Required**:
 A persistent cache the application must not start without. Startup waits for it to be filled and is aborted if filling fails.
 _Avoid_: essential, critical, mandatory

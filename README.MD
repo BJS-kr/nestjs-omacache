@@ -57,7 +57,8 @@ import { Cache, MINUTE } from "nestjs-omacache";
 
 // Without a storage, an in-memory LRU is used (10,000 values by default).
 const cache = Cache();
-// With your own: Cache({ storage: new RedisStorage(client) }). See "Storage" below.
+// With a storage built by Nest: Cache({ storage: "default" }). See "A storage built by Nest" below.
+// With your own object: Cache({ storage: new RedisStorage(client) }). See "Storage" below.
 
 export const Temporal = cache.temporal({ ttl: 10 * MINUTE }); // default ttl, optional
 export const Persistent = cache.persistent();
@@ -341,6 +342,36 @@ export interface ICacheStorage {
 - Calls must take effect in the order they were made. A result is stored without being waited for, and a bust of the same entry can follow at once: a client that may reorder commands (a connection pool, an HTTP API) could apply the delete first and leave the old result in place until its `ttl`. One connection, as in the examples below, keeps the order.
 - **Every call must settle in a time your application can afford.** The library treats a storage call that throws or rejects as a cache miss, but it puts no deadline of its own on a call: one that never settles stalls the request waiting on it. Give your client a command timeout and turn off its offline queue, as the examples below do.
 
+### A storage built by Nest
+
+Decorators are built when their file is imported, before Nest has created anything. To build the storage with Nest's dependency injection (settings from `ConfigService`, a client from another module), give `Cache()` a name and let `CacheModule.forRootAsync` provide it:
+
+```typescript
+// cache.ts
+const cache = Cache({ storage: "default" });
+
+// app.module.ts
+@Module({
+  imports: [
+    CacheModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: async (config: ConfigService) =>
+        new RedisStorage(await createFailFastRedis(config.get("REDIS_URL"))),
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+- Several storages: `CacheModule.forRootAsync({ imports, storages: { main: { inject, useFactory }, local: { useFactory } } })`, with `Cache({ storage: "main" })` and so on. `useFactory` alone provides the storage named `"default"`.
+- Tests replace a storage like any provider: `.overrideProvider(cacheStorageToken("main")).useValue(new DefaultStorage())`. `cacheStorageToken()` is the token of `"default"`.
+- A factory that returns `null` turns caching off for that name: methods run as if undecorated, busts do nothing, nothing is logged. `useFactory: (config) => (config.get("CACHE") === "off" ? null : new RedisStorage(...))`.
+- The storage is plugged in when `CacheModule` is created, before any persistent fill, and taken out when the application closes. Closing its client stays with whoever created it.
+- Until a name is provided, as in a unit test that creates a service with `new` or in another provider's `onModuleInit`, its methods run without caching, busts do nothing, and a warning is logged, at most once per 10 seconds per key: `Key "user" uses storage "main", which is not provided yet. The original method was called without caching.`
+- A name used by a decorator in the application but provided by no `forRootAsync` fails startup: `Storage "mian" is used by Cache() but not provided to CacheModule.forRootAsync.`
+- `forRootAsync` replaces `imports: [CacheModule]`; import one or the other.
+
 ### In memory
 
 `Cache()` uses `new DefaultStorage()`, an LRU of 10,000 values on [`lru-cache`](https://github.com/isaacs/node-lru-cache). Pass `new DefaultStorage(max)` for another size. Entries live in the process: each instance of your application has its own.
@@ -469,6 +500,7 @@ One more line is a warning, not a failure: `Key "config" is required, but CacheM
 - **Storing is not waited for.** The call that computed a result returns it before the storage has confirmed the store.
 - **`refreshInterval` and a finite `deadline` are at most 2,147,483,647 ms** (about 24 days), the longest a Node.js timer can be.
 - **A deadline does not stop the method.** A promise cannot be cancelled: a computation past its deadline keeps running, and so does whatever it holds (a connection, a query). Bound the calls your method makes with their own timeouts.
+- **A storage name is one storage per process.** Two applications alive in one process (parallel e2e tests) that both provide `"main"` share it: the one created last is used until it closes.
 - **Decorators are the legacy TypeScript ones** (`experimentalDecorators`), like NestJS's own.
 
 ## Deprecated: `kind` among the options

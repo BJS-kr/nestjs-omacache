@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
+
+/** Milliseconds on a clock that does not jump with the system time. */
+const now = () => performance.now();
 import { FailureLog } from "./logger";
 import { entryKey, tokenKey } from "./serialize";
 import { ICacheStorage } from "./types";
@@ -14,6 +18,12 @@ interface Envelope {
 
 /** The deadline when a decorator does not give one: 30 seconds. */
 export const DEFAULT_DEADLINE = 30_000;
+
+/** A computation under way and when it began. */
+interface Running {
+  promise: Promise<unknown>;
+  startedAt: number;
+}
 
 /** A read of one entry that is still under way. Concurrent callers share it. */
 interface Flight {
@@ -35,7 +45,7 @@ interface Persistent {
   instance?: object;
   timer?: NodeJS.Timeout;
   /** The latest fill, while it runs. Readers that miss wait for it. */
-  filling?: { promise: Promise<unknown>; startedAt: number };
+  filling?: Running;
   warned: boolean;
 }
 
@@ -107,11 +117,11 @@ export class CacheEngine {
     ttl: number | undefined,
     deadline: number,
     compute: () => T | Promise<T>,
-    pending?: () => Promise<unknown> | undefined
+    pending?: () => Running | undefined
   ): Promise<T> {
     const flying = this.flights.get(key)?.get(argsText);
     if (flying) {
-      if (Date.now() - flying.startedAt <= flying.deadline) return flying.promise as Promise<T>;
+      if (now() - flying.startedAt <= flying.deadline) return flying.promise as Promise<T>;
       // Hung past its deadline: no longer joined, and not stored when it ends.
       this.flights.get(key)!.delete(argsText);
       this.log.report("deadline", key);
@@ -119,7 +129,7 @@ export class CacheEngine {
 
     const flight: Flight = {
       promise: undefined as unknown as Promise<unknown>,
-      startedAt: Date.now(),
+      startedAt: now(),
       deadline,
     };
     flight.promise = this.lookup(key, argsText, ttl, compute, flight, pending).finally(() =>
@@ -139,7 +149,7 @@ export class CacheEngine {
     ttl: number | undefined,
     compute: () => unknown,
     flight: Flight,
-    pending?: () => Promise<unknown> | undefined
+    pending?: () => Running | undefined
   ): Promise<unknown> {
     let token: unknown;
     let entry: unknown;
@@ -160,8 +170,10 @@ export class CacheEngine {
     // under the token read here, it could outlive a bust it predates.
     const underWay = pending?.();
     if (underWay) {
+      // Joining this flight is waiting on that computation: it ages from when that began.
+      flight.startedAt = Math.min(flight.startedAt, underWay.startedAt);
       try {
-        return await underWay;
+        return await underWay.promise;
       } catch {
         // reported by whoever started it; this call computes for itself
       }
@@ -299,7 +311,7 @@ export class CacheEngine {
       return Promise.reject(new Error(`No persistent cache is declared for key "${key}".`));
     }
 
-    const filling = { promise: undefined as unknown as Promise<unknown>, startedAt: Date.now() };
+    const filling: Running = { promise: undefined as unknown as Promise<unknown>, startedAt: now() };
     // An older fill that ends later must not overwrite a newer one's value,
     // nor hide the newer one from readers.
     const isLatest = () => persistent.filling === filling;
@@ -319,7 +331,7 @@ export class CacheEngine {
   fillWithinDeadline(key: string): Promise<unknown> {
     const filled = this.fill(key);
     const deadline = this.persistents.get(key)?.deadline ?? Infinity;
-    if (!(deadline <= LONGEST_TIMER)) return filled;
+    if (deadline === Infinity) return filled;
 
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
@@ -327,16 +339,15 @@ export class CacheEngine {
         () => reject(new Error(`It did not finish within its deadline of ${deadline}ms.`)),
         deadline
       );
-      timer.unref();
     });
     return Promise.race([filled, late]).finally(() => clearTimeout(timer));
   }
 
   /** The fill under way, unless it has run past its deadline. */
-  private liveFill(persistent: Persistent): Promise<unknown> | undefined {
+  private liveFill(persistent: Persistent): Running | undefined {
     const { filling } = persistent;
     if (!filling) return undefined;
-    if (Date.now() - filling.startedAt <= persistent.deadline) return filling.promise;
+    if (now() - filling.startedAt <= persistent.deadline) return filling;
     // Abandoned: it no longer stores what it returns, if it ever does.
     persistent.filling = undefined;
     this.log.report("deadline", persistent.key);

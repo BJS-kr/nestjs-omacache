@@ -467,7 +467,7 @@ One more line is a warning, not a failure: `Key "config" is required, but CacheM
 - **Busting a single entry across processes.** Deleting one entry cannot stop another process from storing a value it began computing before the bust; that value lives at most one `ttl`. Busting a whole key (`all: true`, `bustAll()` or `bustAllChildren`) and busting a persistent key do not have this gap.
 - **Busting a persistent key from an application that does not declare it.** That process cannot know the key is persistent, so it deletes the entry instead of starting a new generation. A fill under way in a declaring process at that moment can store the old value, and a persistent value has no `ttl`: it stays until the next refresh or bust. Instances of one application all declare the same keys, so this only concerns a second application on the same storage. There, bust the key with `all: true` (or `bustAllChildren: true` on a string key).
 - **Storing is not waited for.** The call that computed a result returns it before the storage has confirmed the store.
-- **`refreshInterval` is at most 2,147,483,647 ms** (about 24 days), the longest a Node.js timer can be.
+- **`refreshInterval` and a finite `deadline` are at most 2,147,483,647 ms** (about 24 days), the longest a Node.js timer can be.
 - **A deadline does not stop the method.** A promise cannot be cancelled: a computation past its deadline keeps running, and so does whatever it holds (a connection, a query). Bound the calls your method makes with their own timeouts.
 - **Decorators are the legacy TypeScript ones** (`experimentalDecorators`), like NestJS's own.
 

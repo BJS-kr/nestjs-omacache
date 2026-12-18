@@ -1,5 +1,7 @@
 # Flight deadline: a hung computation does not hold its entry
 
+> As built, the messages differ from the ones below; the README has the shipped wording. A deadline is at most 2,147,483,647 ms, ages are measured on a monotonic clock, and a reader waiting on a fill ages from when the fill began.
+
 ## Intent
 
 A cached method shares one computation among concurrent callers of an entry, and a persistent key refreshes on a timer but skips a tick while a refresh runs. If the original method never settles (an HTTP call without a timeout, a dropped socket), the cache turns one hung call into a hung key:

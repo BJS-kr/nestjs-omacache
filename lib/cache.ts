@@ -75,9 +75,9 @@ const deadlineOf = (
   defaults?: { deadline?: number }
 ): number => {
   const deadline = options.deadline ?? defaults?.deadline ?? DEFAULT_DEADLINE;
-  if (deadline !== Infinity && !isUsableTtl(deadline)) {
+  if (deadline !== Infinity && !(isUsableTtl(deadline) && deadline <= LONGEST_TIMER)) {
     throw new Error(
-      `Cache "${key}" has an unusable deadline: it must be a positive number of milliseconds, or Infinity.`
+      `Cache "${key}" has an unusable deadline: it must be a positive number of milliseconds, at most ${LONGEST_TIMER} (about 24 days), or Infinity.`
     );
   }
   return deadline;

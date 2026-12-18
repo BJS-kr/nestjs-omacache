@@ -128,6 +128,38 @@ for (const fixture of storageFixtures) {
         equal(await service.config(), "value 3");
         CacheEngine.for(storage).release();
       }));
+
+    it("does not let a reader join another reader that waits on a refill past the deadline", () =>
+      withStorage(fixture, async (storage) => {
+        const cache = Cache({ storage });
+        const Persistent = cache.persistent();
+        const Bust = cache.bust();
+        const hung = deferred<string>();
+        let calls = 0;
+        class Service {
+          @Persistent({ key: "config", deadline: 100 })
+          async config(): Promise<string> {
+            calls++;
+            return calls === 2 ? hung.promise : `value ${calls}`;
+          }
+          @Bust({ key: "config" })
+          async update() {}
+        }
+        const service = new Service();
+        equal(await service.config(), "value 1");
+
+        await service.update(); // the refill hangs
+        await sleep(40);
+        const waiting = service.config(); // within the deadline: waits on the refill
+        await sleep(80); // the refill is now past its deadline, the waiting reader is not
+
+        const later = await Promise.race([service.config(), sleep(200).then(() => "still waiting")]);
+        equal(later, "value 3");
+
+        hung.resolve("late");
+        equal(await waiting, "late");
+        CacheEngine.for(storage).release();
+      }));
   });
 }
 
@@ -136,7 +168,8 @@ describe("deadline: options", () => {
     const cache = Cache();
     const Temporal = cache.temporal();
     const Persistent = cache.persistent();
-    for (const deadline of [0, -1, NaN]) {
+    // 2 ** 31 ms is more than a timer can hold, and startup waits on one
+    for (const deadline of [0, -1, NaN, 2 ** 31]) {
       throws(() => Temporal({ key: "bad-deadline", ttl: MINUTE, deadline }), /"bad-deadline"/);
       throws(() => Persistent({ key: `bad-deadline-${deadline}`, deadline }), /"bad-deadline/);
     }

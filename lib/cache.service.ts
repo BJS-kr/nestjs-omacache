@@ -57,7 +57,7 @@ export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
         engine.bind(key, instance);
         if (engine.persistent(key)?.required) {
           required.push(
-            engine.fill(key).catch((cause) => {
+            engine.fillWithinDeadline(key).catch((cause) => {
               throw new Error(`Failed to fill required key "${key}" at startup.`, { cause });
             })
           );

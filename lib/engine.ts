@@ -3,15 +3,24 @@ import { FailureLog } from "./logger";
 import { entryKey, tokenKey } from "./serialize";
 import { ICacheStorage } from "./types";
 
+/** Above this a Node timer fires every millisecond instead. */
+export const LONGEST_TIMER = 2 ** 31 - 1;
+
 /** What is stored for an entry: the result and the generation it belongs to. */
 interface Envelope {
   v: unknown;
   g: string;
 }
 
+/** The deadline when a decorator does not give one: 30 seconds. */
+export const DEFAULT_DEADLINE = 30_000;
+
 /** A read of one entry that is still under way. Concurrent callers share it. */
 interface Flight {
   promise: Promise<unknown>;
+  startedAt: number;
+  /** Past this many milliseconds after `startedAt` the flight is not joined. */
+  deadline: number;
 }
 
 /** A key that holds one value, filled by the engine rather than by its readers. */
@@ -22,10 +31,11 @@ interface Persistent {
   /** `Class.method`, for messages. */
   owner: string;
   original: () => Promise<unknown>;
+  deadline: number;
   instance?: object;
   timer?: NodeJS.Timeout;
-  /** The fill under way, if any. Readers that miss wait for it. */
-  filling?: Promise<unknown>;
+  /** The latest fill, while it runs. Readers that miss wait for it. */
+  filling?: { promise: Promise<unknown>; startedAt: number };
   warned: boolean;
 }
 
@@ -35,6 +45,7 @@ export interface PersistentDeclaration {
   refreshInterval?: number;
   owner: string;
   original: () => Promise<unknown>;
+  deadline: number;
 }
 
 const isHit = (entry: unknown, token: unknown): entry is Envelope =>
@@ -94,13 +105,23 @@ export class CacheEngine {
     key: string,
     argsText: string,
     ttl: number | undefined,
+    deadline: number,
     compute: () => T | Promise<T>,
     pending?: () => Promise<unknown> | undefined
   ): Promise<T> {
     const flying = this.flights.get(key)?.get(argsText);
-    if (flying) return flying.promise as Promise<T>;
+    if (flying) {
+      if (Date.now() - flying.startedAt <= flying.deadline) return flying.promise as Promise<T>;
+      // Hung past its deadline: no longer joined, and not stored when it ends.
+      this.flights.get(key)!.delete(argsText);
+      this.log.report("deadline", key);
+    }
 
-    const flight: Flight = { promise: undefined as unknown as Promise<unknown> };
+    const flight: Flight = {
+      promise: undefined as unknown as Promise<unknown>,
+      startedAt: Date.now(),
+      deadline,
+    };
     flight.promise = this.lookup(key, argsText, ttl, compute, flight, pending).finally(() =>
       this.land(key, argsText, flight)
     );
@@ -237,8 +258,9 @@ export class CacheEngine {
     persistent.timer = undefined;
     if (persistent.refreshInterval !== undefined) {
       persistent.timer = setInterval(() => {
-        // a fill that takes longer than the interval is not piled upon
-        if (!persistent.filling) void this.fillLogged(key, "refresh");
+        // a fill that takes longer than the interval is not piled upon,
+        // unless it has hung past its deadline
+        if (!this.liveFill(persistent)) void this.fillLogged(key, "refresh");
       }, persistent.refreshInterval);
       persistent.timer.unref();
     }
@@ -261,8 +283,9 @@ export class CacheEngine {
       key,
       "",
       undefined,
+      persistent.deadline,
       () => persistent.original.call(caller),
-      () => persistent.filling
+      () => this.liveFill(persistent)
     ) as Promise<T>;
   }
 
@@ -276,14 +299,48 @@ export class CacheEngine {
       return Promise.reject(new Error(`No persistent cache is declared for key "${key}".`));
     }
 
-    const filling = this.runFill(persistent);
+    const filling = { promise: undefined as unknown as Promise<unknown>, startedAt: Date.now() };
+    // An older fill that ends later must not overwrite a newer one's value,
+    // nor hide the newer one from readers.
+    const isLatest = () => persistent.filling === filling;
+    filling.promise = this.runFill(persistent, isLatest);
     persistent.filling = filling;
-    // An older fill that ends later must not hide a newer one from readers.
     const done = () => {
-      if (persistent.filling === filling) persistent.filling = undefined;
+      if (isLatest()) persistent.filling = undefined;
     };
-    filling.then(done, done);
-    return filling;
+    filling.promise.then(done, done);
+    return filling.promise;
+  }
+
+  /**
+   * `fill`, rejecting when the method has not finished within the key's
+   * deadline. For startup, which must not hang on it.
+   */
+  fillWithinDeadline(key: string): Promise<unknown> {
+    const filled = this.fill(key);
+    const deadline = this.persistents.get(key)?.deadline ?? Infinity;
+    if (!(deadline <= LONGEST_TIMER)) return filled;
+
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`It did not finish within its deadline of ${deadline}ms.`)),
+        deadline
+      );
+      timer.unref();
+    });
+    return Promise.race([filled, late]).finally(() => clearTimeout(timer));
+  }
+
+  /** The fill under way, unless it has run past its deadline. */
+  private liveFill(persistent: Persistent): Promise<unknown> | undefined {
+    const { filling } = persistent;
+    if (!filling) return undefined;
+    if (Date.now() - filling.startedAt <= persistent.deadline) return filling.promise;
+    // Abandoned: it no longer stores what it returns, if it ever does.
+    persistent.filling = undefined;
+    this.log.report("deadline", persistent.key);
+    return undefined;
   }
 
   /** `fill`, with a failure logged instead of thrown. */
@@ -307,7 +364,7 @@ export class CacheEngine {
     }
   }
 
-  private async runFill(persistent: Persistent): Promise<unknown> {
+  private async runFill(persistent: Persistent, isLatest: () => boolean): Promise<unknown> {
     const { key, instance } = persistent;
     if (!instance) throw new Error(`Key "${key}" has no instance to be filled from yet.`);
 
@@ -317,8 +374,10 @@ export class CacheEngine {
     if (typeof token !== "string") token = await this.createToken(key);
 
     const value = await persistent.original.call(instance);
-    const envelope: Envelope = { v: value, g: token as string };
-    await this.set(entryKey(key, ""), envelope);
+    if (isLatest()) {
+      const envelope: Envelope = { v: value, g: token as string };
+      await this.set(entryKey(key, ""), envelope);
+    }
     return value;
   }
 

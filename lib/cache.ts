@@ -1,7 +1,7 @@
 import "reflect-metadata";
 import { CACHE } from "./constants";
 import { DefaultStorage } from "./default.storage";
-import { CacheEngine } from "./engine";
+import { CacheEngine, DEFAULT_DEADLINE, LONGEST_TIMER } from "./engine";
 import { createKey, engineOf, Identity, Key, KeyName } from "./key";
 import { serializeArgs, serializeValues } from "./serialize";
 import {
@@ -68,8 +68,20 @@ const wrap = (
 const isUsableTtl = (ttl: unknown): ttl is number =>
   typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0;
 
-/** Above this a Node timer fires every millisecond instead. */
-const LONGEST_TIMER = 2 ** 31 - 1;
+/** `deadline` from the decorator, else the defaults, else 30 seconds. */
+const deadlineOf = (
+  key: string,
+  options: { deadline?: number },
+  defaults?: { deadline?: number }
+): number => {
+  const deadline = options.deadline ?? defaults?.deadline ?? DEFAULT_DEADLINE;
+  if (deadline !== Infinity && !isUsableTtl(deadline)) {
+    throw new Error(
+      `Cache "${key}" has an unusable deadline: it must be a positive number of milliseconds, or Infinity.`
+    );
+  }
+  return deadline;
+};
 
 /** How an entry is named and told apart, from options of either key form. */
 interface EntryOptions {
@@ -213,7 +225,7 @@ type LooseDecorator = (
 ) => void;
 
 /** What the builders' decorators take, of every overload. */
-type AnyTemporalOptions = EntryOptions & { ttl?: number };
+type AnyTemporalOptions = EntryOptions & { ttl?: number; deadline?: number };
 type AnyBustTarget = EntryOptions & { all?: boolean; bustAllChildren?: boolean };
 type AnyBustOptions = AnyBustTarget & { addition?: AnyBustTarget[] };
 
@@ -234,12 +246,15 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
             `Temporal cache "${key}" needs a ttl: a positive number of milliseconds, given on the decorator or as a default of temporal().`
           );
         }
+        const deadline = deadlineOf(key, options, defaults);
 
         return (target, propertyKey, descriptor) => {
           const argsText = argsTextFor({ target, propertyKey, method: descriptor.value });
           wrap(descriptor, { kind: "temporal", key, engine }, (original) =>
             async function (this: unknown, ...args: unknown[]) {
-              return engine.read(key, argsText(args), ttl, () => original.apply(this, args));
+              return engine.read(key, argsText(args), ttl, deadline, () =>
+                original.apply(this, args)
+              );
             }
           );
         };
@@ -249,6 +264,7 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
       const { refreshInterval } = options;
       const { name: key } = identify(engine, options);
       const required = options.required ?? defaults?.required ?? false;
+      const deadline = deadlineOf(key, options, defaults);
       if (
         refreshInterval !== undefined &&
         !(isUsableTtl(refreshInterval) && refreshInterval <= LONGEST_TIMER)
@@ -264,6 +280,7 @@ export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
             key,
             required,
             refreshInterval,
+            deadline,
             owner: ownerOf(target, propertyKey),
             original: original as () => Promise<unknown>,
           });

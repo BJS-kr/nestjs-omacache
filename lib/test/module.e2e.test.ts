@@ -152,6 +152,38 @@ describe("CacheModule", () => {
     });
   });
 
+  it("fails startup when a required key is not filled within its deadline", async () => {
+    const Persistent = Cache().persistent({ required: true });
+    @Injectable()
+    class ConfigService {
+      @Persistent({ key: "config", deadline: 50 })
+      async load(): Promise<string> {
+        return new Promise(() => {}); // never settles
+      }
+    }
+    const app = await create({ providers: [ConfigService] });
+
+    await rejects(app.init(), (error: Error) => {
+      equal(error.message, 'Failed to fill required key "config" at startup.');
+      equal((error.cause as Error).message, "It did not finish within its deadline of 50ms.");
+      return true;
+    });
+  });
+
+  it("starts while a key that is not required is still being filled past its deadline", async () => {
+    const Persistent = Cache().persistent();
+    @Injectable()
+    class ConfigService {
+      @Persistent({ key: "config", deadline: 50 })
+      async load(): Promise<string> {
+        return new Promise(() => {}); // never settles
+      }
+    }
+    const app = await create({ providers: [ConfigService] });
+
+    await app.init();
+  });
+
   it("leaves no refresh running after a failed startup", async () => {
     const Persistent = Cache().persistent();
     @Injectable()

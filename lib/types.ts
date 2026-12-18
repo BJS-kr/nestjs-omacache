@@ -33,7 +33,15 @@ export interface ICacheStorage {
   delete(key: string): unknown;
 }
 
-export type TemporalDefaults = { ttl?: number };
+/**
+ * How long, in milliseconds, callers of an entry share one computation of it.
+ * A computation that runs longer is no longer joined: the next caller
+ * computes again, and callers already waiting keep waiting. 30 seconds when
+ * left out; `Infinity` shares for as long as the computation runs.
+ */
+export type DeadlineOption = { deadline?: number };
+
+export type TemporalDefaults = { ttl?: number } & DeadlineOption;
 
 /** Required unless the defaults of `temporal()` provide it. */
 type TtlOption<D extends TemporalDefaults> = D extends { ttl: number }
@@ -45,7 +53,8 @@ export type TemporalOptions<D extends TemporalDefaults = {}> = {
   key: string;
   /** Positions of the arguments that tell one entry from another. */
   paramIndex?: number[];
-} & TtlOption<D>;
+} & TtlOption<D> &
+  DeadlineOption;
 
 /** A cached method always returns a promise, so the method it wraps must too. */
 export type AsyncMethodDecorator = <T extends (...args: any[]) => Promise<any>>(
@@ -67,7 +76,7 @@ export type BustOptions = BustTarget & {
   addition?: BustTarget[];
 };
 
-export type PersistentDefaults = { required?: boolean };
+export type PersistentDefaults = { required?: boolean } & DeadlineOption;
 
 export type PersistentOptions = {
   /** A declared key must have no identity: a persistent cache holds one value. */
@@ -78,7 +87,7 @@ export type PersistentOptions = {
   required?: boolean;
   /** 1.x name. Use `refreshInterval`, in milliseconds. */
   refreshIntervalSec?: never;
-};
+} & DeadlineOption;
 
 /** A persistent cache holds one value, so the method it wraps takes no parameters. */
 export type NoArgsAsyncMethodDecorator = <T extends () => Promise<any>>(
@@ -154,10 +163,12 @@ export interface TemporalDecorator<D extends TemporalDefaults = {}> {
   // `R extends Identity | []`: the `| []` keeps an array literal that `by` returns a tuple.
   /** A declared key, identified by what `by` returns from the method's arguments. */
   <I extends Identity, A extends unknown[], R extends Identity | []>(
-    options: { key: Key<I>; by: (...args: A) => R } & TtlOption<D>
+    options: { key: Key<I>; by: (...args: A) => R } & TtlOption<D> & DeadlineOption
   ): DecoratorByReturn<I, R, A>;
   /** A declared key, identified by the method's arguments. */
-  <I extends Identity>(options: { key: Key<I> } & TtlOption<D>): DecoratorByParameters<I>;
+  <I extends Identity>(
+    options: { key: Key<I> } & TtlOption<D> & DeadlineOption
+  ): DecoratorByParameters<I>;
   /** A string key: entries selected by `paramIndex` from the arguments, one entry without it. */
   (options: TemporalOptions<D>): AsyncMethodDecorator;
 }

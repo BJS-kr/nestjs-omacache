@@ -8,7 +8,8 @@ export type FailureKind =
   | "refresh"
   | "fillAtStartup"
   | "refillAfterBust"
-  | "requiredWithoutModule";
+  | "requiredWithoutModule"
+  | "deadline";
 
 const MESSAGES: Record<FailureKind, (key: string) => string> = {
   read: (key) =>
@@ -24,6 +25,8 @@ const MESSAGES: Record<FailureKind, (key: string) => string> = {
     `Failed to fill key "${key}" at startup. It may be filled on the next call.`,
   refillAfterBust: (key) =>
     `Failed to refill key "${key}" after a bust. It may be filled on the next call.`,
+  deadline: (key) =>
+    `Key "${key}" has been computing for longer than its deadline. New callers compute again; callers already waiting keep waiting.`,
   requiredWithoutModule: (key) =>
     `Key "${key}" is required, but CacheModule is not imported. It was not filled at startup.`,
 };
@@ -73,7 +76,7 @@ export class FailureLog {
       this.recent.set(id, { loggedAt: now, leftOut: 0 });
     }
 
-    if (kind === "requiredWithoutModule") {
+    if (kind === "requiredWithoutModule" || kind === "deadline") {
       this.logger.warn(message);
     } else {
       this.logger.error(message, describeCause(cause));

@@ -9,6 +9,7 @@ export type {
   BustDecorator,
   BustOptions,
   BustTarget,
+  DeadlineOption,
   DecoratorByArguments,
   DecoratorByParameters,
   DecoratorByReturn,

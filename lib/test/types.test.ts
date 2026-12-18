@@ -62,6 +62,16 @@ export const neverCalled = () => {
       return id;
     }
 
+    @Temporal({ key: "d", ttl: MINUTE, paramIndex: [0], deadline: 5_000 })
+    async withDeadline(id: number) {
+      return id;
+    }
+
+    @Persistent({ key: "pd", deadline: Infinity })
+    async persistentWithDeadline() {
+      return 1;
+    }
+
     @Temporal({ key: "r", ttl: MINUTE, paramIndex: [] })
     async sharedOnPurpose(id: number) {
       return id;

@@ -65,6 +65,16 @@ export const decoratorsNeverApplied = () => {
       return id;
     }
 
+    @Temporal({ key: user, deadline: 5_000 })
+    async findWithDeadline(id: string) {
+      return id;
+    }
+
+    @Temporal({ key: user, by: (id: string) => [id], deadline: Infinity })
+    async findBy(id: string) {
+      return id;
+    }
+
     @Temporal({ key: user, by: (id: string) => [id] })
     async findWith(id: string, fresh: boolean) {
       return [id, fresh];

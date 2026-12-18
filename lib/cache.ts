@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { CACHE } from "./constants";
 import { DefaultStorage } from "./default.storage";
+import { providedStorage } from "./provided.storage";
 import { CacheEngine, DEFAULT_DEADLINE, LONGEST_TIMER } from "./engine";
 import { createKey, engineOf, Identity, Key, KeyName } from "./key";
 import { serializeArgs, serializeValues } from "./serialize";
@@ -231,10 +232,15 @@ type AnyBustOptions = AnyBustTarget & { addition?: AnyBustTarget[] };
 
 /**
  * Creates the cache decorators for one storage. Without a storage, an
- * in-memory `DefaultStorage` is used.
+ * in-memory `DefaultStorage` is used. A name instead of a storage is a
+ * storage `CacheModule.forRootAsync` provides: until it does, the decorated
+ * methods run without caching.
  */
-export const Cache = (config?: { storage?: ICacheStorage }): CacheFactory => {
-  const engine = CacheEngine.for(config?.storage ?? new DefaultStorage());
+export const Cache = (config?: { storage?: ICacheStorage | string }): CacheFactory => {
+  const storage = config?.storage;
+  const engine = CacheEngine.for(
+    typeof storage === "string" ? providedStorage(storage) : (storage ?? new DefaultStorage())
+  );
 
   const builders: CacheBuilders = {
     temporal: <D extends TemporalDefaults = {}>(defaults?: D) =>

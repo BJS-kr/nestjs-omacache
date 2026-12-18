@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 const now = () => performance.now();
 import { FailureLog } from "./logger";
 import { entryKey, tokenKey } from "./serialize";
+import { ProvidedStorage } from "./provided.storage";
 import { ICacheStorage } from "./types";
 
 /** Above this a Node timer fires every millisecond instead. */
@@ -93,6 +94,24 @@ export class CacheEngine {
 
   private constructor(private readonly storage: ICacheStorage) {}
 
+  /** The name of the storage `CacheModule` provides to this engine, if it is one. */
+  get providedName(): string | undefined {
+    return this.storage instanceof ProvidedStorage ? this.storage.name : undefined;
+  }
+
+  /**
+   * Whether calls on `key` skip the cache: its storage is provided by
+   * `CacheModule` and is not plugged in, or is turned off. Not plugged in is
+   * logged, so a missing `forRootAsync` does not go unnoticed.
+   */
+  private passesThrough(key: string, log = true): boolean {
+    if (!(this.storage instanceof ProvidedStorage)) return false;
+    const { state, name } = this.storage;
+    if (state === "on") return false;
+    if (state === "unplugged" && log) this.log.report("notProvided", key, undefined, name);
+    return true;
+  }
+
   // Storage calls go through async functions so that a storage which throws
   // is handled the same way as one which returns a rejected promise.
   private async get(key: string): Promise<unknown> {
@@ -119,6 +138,8 @@ export class CacheEngine {
     compute: () => T | Promise<T>,
     pending?: () => Running | undefined
   ): Promise<T> {
+    if (this.passesThrough(key)) return (async () => compute())();
+
     const flying = this.flights.get(key)?.get(argsText);
     if (flying) {
       if (now() - flying.startedAt <= flying.deadline) return flying.promise as Promise<T>;
@@ -208,6 +229,7 @@ export class CacheEngine {
    */
   async bust(target: { key: string; all: boolean; argsText: string }): Promise<void> {
     const { key, all, argsText } = target;
+    if (this.passesThrough(key)) return;
     const persistent = this.persistents.get(key);
     try {
       if (all || persistent) {
@@ -310,6 +332,8 @@ export class CacheEngine {
     if (!persistent) {
       return Promise.reject(new Error(`No persistent cache is declared for key "${key}".`));
     }
+    // Nothing to fill: readers call the original themselves.
+    if (this.passesThrough(key, false)) return Promise.resolve(undefined);
 
     const filling: Running = { promise: undefined as unknown as Promise<unknown>, startedAt: now() };
     // An older fill that ends later must not overwrite a newer one's value,

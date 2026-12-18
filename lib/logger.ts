@@ -9,9 +9,10 @@ export type FailureKind =
   | "fillAtStartup"
   | "refillAfterBust"
   | "requiredWithoutModule"
-  | "deadline";
+  | "deadline"
+  | "notProvided";
 
-const MESSAGES: Record<FailureKind, (key: string) => string> = {
+const MESSAGES: Record<FailureKind, (key: string, storage?: string) => string> = {
   read: (key) =>
     `Failed to read key "${key}" from the storage. The original method was called instead.`,
   store: (key) =>
@@ -27,11 +28,14 @@ const MESSAGES: Record<FailureKind, (key: string) => string> = {
     `Failed to refill key "${key}" after a bust. It may be filled on the next call.`,
   deadline: (key) =>
     `Key "${key}" has been computing for longer than its deadline. New callers compute again; callers already waiting keep waiting.`,
+  notProvided: (key, storage) =>
+    `Key "${key}" uses storage "${storage}", which is not provided yet. The original method was called without caching.`,
   requiredWithoutModule: (key) =>
     `Key "${key}" is required, but CacheModule is not imported. It was not filled at startup.`,
 };
 
-export const failureMessage = (kind: FailureKind, key: string) => MESSAGES[kind](key);
+export const failureMessage = (kind: FailureKind, key: string, storage?: string) =>
+  MESSAGES[kind](key, storage);
 
 /** A failed bust can leave stale data behind, so every one of them is logged. */
 const ALWAYS_LOGGED: ReadonlySet<FailureKind> = new Set<FailureKind>(["bust", "bustPersistent"]);
@@ -55,8 +59,8 @@ export class FailureLog {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  report(kind: FailureKind, key: string, cause?: unknown): void {
-    let message = failureMessage(kind, key);
+  report(kind: FailureKind, key: string, cause?: unknown, storage?: string): void {
+    let message = failureMessage(kind, key, storage);
 
     if (!ALWAYS_LOGGED.has(kind)) {
       const id = `${kind}\u0000${key}`;
@@ -76,7 +80,7 @@ export class FailureLog {
       this.recent.set(id, { loggedAt: now, leftOut: 0 });
     }
 
-    if (kind === "requiredWithoutModule" || kind === "deadline") {
+    if (kind === "requiredWithoutModule" || kind === "deadline" || kind === "notProvided") {
       this.logger.warn(message);
     } else {
       this.logger.error(message, describeCause(cause));

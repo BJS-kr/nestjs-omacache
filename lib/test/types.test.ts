@@ -11,6 +11,7 @@ import type {
   NoArgsAsyncMethodDecorator,
   PersistentDefaults,
   PersistentOptions,
+  TemporalDecorator,
   TemporalDefaults,
   TemporalOptions,
 } from "..";
@@ -22,7 +23,20 @@ export const neverCalled = () => {
   const Persistent = cache.persistent({ required: true });
   const Bust = cache.bust();
 
+  const heldOptions: TemporalOptions = { key: "t", ttl: MINUTE, paramIndex: [0] };
+  const withTtl = (o: TemporalOptions) => Temporal(o);
+
   class Allowed {
+    @Temporal(heldOptions)
+    async fromHeldOptions(id: number) {
+      return id;
+    }
+
+    @withTtl({ key: "u", ttl: MINUTE, paramIndex: [0] })
+    async fromHelper(id: number) {
+      return id;
+    }
+
     @Temporal({ key: "a", ttl: MINUTE, paramIndex: [0] })
     async temporal(id: number) {
       return id;
@@ -45,6 +59,27 @@ export const neverCalled = () => {
 
     @Bust({ key: "a", paramIndex: [0], addition: [{ key: "b", bustAllChildren: true }] })
     async bust(id: number) {
+      return id;
+    }
+
+    @Temporal({ key: "d", ttl: MINUTE, paramIndex: [0], deadline: 5_000 })
+    async withDeadline(id: number) {
+      return id;
+    }
+
+    @Persistent({ key: "pd", deadline: Infinity })
+    async persistentWithDeadline() {
+      return 1;
+    }
+
+    @Temporal({ key: "r", ttl: MINUTE, paramIndex: [] })
+    async sharedOnPurpose(id: number) {
+      return id;
+    }
+
+    // One entry for every call is the user's choice: no paramIndex is accepted on any method.
+    @Temporal({ key: "q", ttl: MINUTE })
+    async sharedWithoutParamIndex(id: number) {
       return id;
     }
 
@@ -105,6 +140,11 @@ export const neverCalled = () => {
       return id;
     }
 
+    @cache({ kind: "temporal", key: "s", ttl: MINUTE })
+    async temporalWithParameter(id: number) {
+      return id;
+    }
+
     @cache({ kind: "persistent", key: "m", refreshIntervalSec: 60 })
     async persistent() {
       return 1;
@@ -140,7 +180,8 @@ export const neverCalled = () => {
   const temporalDefaults: TemporalDefaults = { ttl: MINUTE };
   const persistentDefaults: PersistentDefaults = { required: true };
   const bustTarget: BustTarget = { key: "o" };
-  const temporal: (options: TemporalOptions) => AsyncMethodDecorator = Temporal;
+  const temporal: TemporalDecorator = Temporal;
+  const temporalLegacy: (options: TemporalOptions) => AsyncMethodDecorator = Temporal;
   const persistent: (options: PersistentOptions) => NoArgsAsyncMethodDecorator = Persistent;
 
   return {
@@ -155,6 +196,7 @@ export const neverCalled = () => {
     persistentDefaults,
     bustTarget,
     temporal,
+    temporalLegacy,
     persistent,
   };
 };

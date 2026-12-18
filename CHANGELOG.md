@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.1.0 - 2026-12-17
+
+Upgrade notes: [MIGRATION.md](./MIGRATION.md#from-20-to-21).
+
+### Added
+
+- Declared keys: `cache.key<Identity>(name)` declares a key once with the shape of what identifies its entries. `temporal`, `persistent` and `bust` accept it as `key`, and the compiler checks every read and bust against the identity. A declared key and a string key of the same name address the same entries.
+- `by` on a declared key: a function from the method's arguments to the identity, for a value inside an argument or outside the arguments. Its parameters need type annotations, and what it returns must be the identity: the same element types and the same length. `by` or `all` with a string key throws when the class is defined.
+- `{ key }` without `by` identifies a call by as many arguments as the method declares parameters (`design:paramtypes`, emitted under `emitDecoratorMetadata`), so a context a framework passes after them is not part of the entry; without that metadata, by every argument. On a method with a rest parameter, `{ key }` without `by` throws when the class is defined.
+- `@Bust({ key, all: true })` busts every entry of a declared key. Stacked `@Bust` decorators bust several keys, each by its own `by`.
+- Direct busts: `key.bust(...identity)` and `key.bustAll()`. They never reject because the storage failed (the failure is logged); a value that cannot be identified rejects with a `TypeError`.
+- Declared keys are registered per storage: declaring a name twice on one storage throws, and so does using a key with a `Cache()` on another storage.
+- Exported types: `Key`, `Identity`, `BustOptions`, `BustTarget`, `TemporalDecorator`, `PersistentDecorator`, `BustDecorator`, `AsyncMethodDecorator`, `NoArgsAsyncMethodDecorator`, `DecoratorByArguments`, `DecoratorByParameters`, `DecoratorByReturn` and the options and defaults types.
+- `deadline` on `@Temporal` and `@Persistent`, and as a default of `temporal()` and `persistent()`: how long callers share one computation of an entry. A computation that runs longer is no longer joined, so a method that never settles holds only the calls already waiting on it, not its key until the process restarts. A persistent fill past its deadline is abandoned: refreshes go on and readers do not wait on it. A warning is logged, at most once per 10 seconds per key. 30 seconds by default; `Infinity` shares for as long as the computation runs.
+- `CacheModule.forRootAsync({ imports, inject, useFactory })`, or `{ storages: { name: { inject, useFactory } } }` for several: storages built with Nest's dependency injection, referred to by name with `Cache({ storage: "name" })`. Each is a provider under `cacheStorageToken(name)`, so tests can override it; a factory that returns `null` turns caching off. Until a name is provided, its methods run without caching and a warning is logged; a name used in the application but not provided fails startup.
+- TypeScript 5.0 or later is stated as the minimum. The checks hold under `strict` and under Nest's default tsconfig.
+
+### Changed
+
+- A computation that runs longer than 30 seconds is no longer shared with callers that arrive after that: they run the method again, once per deadline, and a warning is logged. Raise `deadline` on a method that is slow on purpose.
+- A `required` persistent fill that takes longer than 30 seconds fails startup. Raise `deadline` on its decorator if the warmup takes longer.
+
 ## 2.0.0 - 2026-12-09
 
 Upgrade guide: [MIGRATION.md](./MIGRATION.md).

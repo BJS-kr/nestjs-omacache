@@ -1,5 +1,7 @@
 # Migrating from 1.x to 2.0
 
+Looking for 2.0 to 2.1? It is [at the end](#from-20-to-21).
+
 Most applications need two changes: the storage (step 1) and a look at the requirements (step 2). Decorators written for 1.x keep compiling and working; moving them to the new form (step 4) can wait until 3.0.
 
 ## 1. Change your storage
@@ -106,3 +108,12 @@ redis-cli DEL config                          # each persistent key, by its name
 ```
 
 Nothing written by 2.0 matches these: all of it starts with `omacache:`.
+
+# From 2.0 to 2.1
+
+2.1 adds declared keys (see the [README](./README.MD#declare-a-key-and-its-identity)). Nothing you wrote for 2.0 stops compiling, and stored names do not change. A declared key and a string key of the same name address the same entries, so you can move one decorator at a time. To build your storage with Nest's dependency injection instead of at import time, see `CacheModule.forRootAsync` in the README.
+
+Two things behave differently, only for computations that take longer than 30 seconds, the default `deadline`:
+
+- Callers that arrive after 30 seconds run the method again instead of joining the running computation, and a warning is logged. For a method that is slow on purpose, give it a longer `deadline`, or `Infinity`.
+- A `required` persistent fill that takes longer fails startup. Give its decorator a longer `deadline`.

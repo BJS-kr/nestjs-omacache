@@ -28,7 +28,7 @@ export class NodeRedisStorage implements ICacheStorage {
 
   async get(key: string) {
     const json = await this.client.get(key);
-    return json === null ? undefined : JSON.parse(json);
+    return typeof json === "string" ? JSON.parse(json) : undefined;
   }
 
   async set(key: string, value: unknown, ttl?: number) {

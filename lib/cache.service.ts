@@ -1,12 +1,22 @@
-import { Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import {
+  Inject,
+  Injectable,
+  OnApplicationBootstrap,
+  OnApplicationShutdown,
+  OnModuleDestroy,
+  Optional,
+} from "@nestjs/common";
 import { DiscoveryService, MetadataScanner } from "@nestjs/core";
 import { CacheMetadata } from "./cache";
-import { CACHE } from "./constants";
+import { CACHE, PROVIDED_STORAGES } from "./constants";
 import { CacheEngine } from "./engine";
+import { providedStorage } from "./provided.storage";
+import { ICacheStorage } from "./types";
 
 type Wrapper = ReturnType<DiscoveryService["getProviders"]>[number];
 
-interface PersistentMethod {
+interface DecoratedMethod {
+  kind: CacheMetadata["kind"];
   engine: CacheEngine;
   key: string;
   /** Absent when the provider is created per request or per injection. */
@@ -14,28 +24,59 @@ interface PersistentMethod {
 }
 
 /**
- * Fills persistent caches when the application starts, makes startup depend
- * on the required ones, and stops their refreshes when it closes.
+ * Plugs in the storages `forRootAsync` built, fills persistent caches when
+ * the application starts, makes startup depend on the required ones, and
+ * stops their refreshes when it closes.
  */
 @Injectable()
-export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
+export class CacheService
+  implements OnApplicationBootstrap, OnModuleDestroy, OnApplicationShutdown
+{
   private readonly engines = new Set<CacheEngine>();
   private counted = true;
 
+  private readonly provided: Map<string, ICacheStorage | null>;
+  private readonly unplugs: (() => void)[] = [];
+
   constructor(
     private readonly discovery: DiscoveryService,
-    private readonly scanner: MetadataScanner
+    private readonly scanner: MetadataScanner,
+    @Optional() @Inject(PROVIDED_STORAGES) provided?: Map<string, ICacheStorage | null>
   ) {
     // From here on a required key is this module's to fill, also for calls
     // made before the application has finished starting.
     CacheEngine.activeModules++;
+    // Before any onApplicationBootstrap, so startup fills use these storages.
+    this.provided = provided ?? new Map();
+    for (const [name, storage] of this.provided) {
+      this.unplugs.push(providedStorage(name).plug(storage));
+    }
   }
 
   async onApplicationBootstrap(): Promise<void> {
-    const methods = this.persistentMethods();
+    // One application can import CacheModule more than once (a feature module
+    // imports CacheModule, the root forRootAsync). The first service does the
+    // work for the application; the others only plug in their storages.
+    const services = this.discovery
+      .getProviders()
+      .map((wrapper) => wrapper.instance)
+      .filter((instance) => instance instanceof CacheService);
+    if (services.length && services[0] !== this) return;
+
+    const decorated = this.decoratedMethods();
+    const methods = decorated.filter((method) => method.kind === "persistent");
     for (const { engine } of methods) this.engines.add(engine);
 
     try {
+      for (const { engine } of decorated) {
+        const name = engine.providedName;
+        if (name !== undefined && providedStorage(name).state === "unplugged") {
+          throw new Error(
+            `Storage "${name}" is used by Cache() but not provided to CacheModule.forRootAsync.`
+          );
+        }
+      }
+
       for (const { engine, key, instance } of methods) {
         if (!instance && engine.persistent(key)?.required) {
           throw new Error(
@@ -57,7 +98,7 @@ export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
         engine.bind(key, instance);
         if (engine.persistent(key)?.required) {
           required.push(
-            engine.fill(key).catch((cause) => {
+            engine.fillWithinDeadline(key).catch((cause) => {
               throw new Error(`Failed to fill required key "${key}" at startup.`, { cause });
             })
           );
@@ -68,6 +109,7 @@ export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
       await Promise.all(required);
     } catch (error) {
       this.onModuleDestroy();
+      this.onApplicationShutdown();
       throw error;
     }
   }
@@ -80,12 +122,21 @@ export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  private persistentMethods(): PersistentMethod[] {
+  /**
+   * Takes out what this module plugged in, last of all: requests still being
+   * served while the application shuts down must still reach the storage,
+   * so that their busts are not lost.
+   */
+  onApplicationShutdown(): void {
+    for (const unplug of this.unplugs.splice(0)) unplug();
+  }
+
+  private decoratedMethods(): DecoratedMethod[] {
     const wrappers: Wrapper[] = [
       ...this.discovery.getControllers(),
       ...this.discovery.getProviders(),
     ];
-    const found: PersistentMethod[] = [];
+    const found: DecoratedMethod[] = [];
 
     for (const wrapper of wrappers) {
       // For a transient provider `instance` is a placeholder whose constructor
@@ -102,8 +153,9 @@ export class CacheService implements OnApplicationBootstrap, OnModuleDestroy {
         const method: unknown = (prototype as Record<string, unknown>)[name];
         if (typeof method !== "function") continue;
         const metadata: CacheMetadata | undefined = Reflect.getMetadata(CACHE, method);
-        if (metadata?.kind !== "persistent") continue;
+        if (!metadata) continue;
         found.push({
+          kind: metadata.kind,
           engine: metadata.engine,
           key: metadata.key,
           instance: usable ? (instance as object) : undefined,

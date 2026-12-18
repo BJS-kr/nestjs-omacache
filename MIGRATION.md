@@ -111,4 +111,9 @@ Nothing written by 2.0 matches these: all of it starts with `omacache:`.
 
 # From 2.0 to 2.1
 
-2.1 adds declared keys (see the [README](./README.MD#declare-a-key-and-its-identity)). Nothing you wrote for 2.0 changes its behavior or stops compiling, and stored names do not change. A declared key and a string key of the same name address the same entries, so you can move one decorator at a time.
+2.1 adds declared keys (see the [README](./README.MD#declare-a-key-and-its-identity)). Nothing you wrote for 2.0 stops compiling, and stored names do not change. A declared key and a string key of the same name address the same entries, so you can move one decorator at a time.
+
+Two things behave differently, only for computations that take longer than 30 seconds, the default `deadline`:
+
+- Callers that arrive after 30 seconds run the method again instead of joining the running computation, and a warning is logged. For a method that is slow on purpose, give it a longer `deadline`, or `Infinity`.
+- A `required` persistent fill that takes longer fails startup. Give its decorator a longer `deadline`.

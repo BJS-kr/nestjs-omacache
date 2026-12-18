@@ -36,6 +36,10 @@ _Avoid_: ttl cache, short-lived cache
 A cache with a single entry that is filled when the application starts and kept until it is busted or refreshed.
 _Avoid_: permanent cache, startup cache, set-on-start cache
 
+**Deadline**:
+How long callers of an entry share one computation of it. A computation that runs longer is no longer joined, and a persistent fill that runs longer is abandoned; neither is cancelled.
+_Avoid_: timeout (nothing is rejected or stopped)
+
 **Required**:
 A persistent cache the application must not start without. Startup waits for it to be filled and is aborted if filling fails.
 _Avoid_: essential, critical, mandatory

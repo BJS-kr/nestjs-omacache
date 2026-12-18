@@ -151,6 +151,13 @@ Entries are kept for `ttl` milliseconds and recomputed on the next call after th
 
 Concurrent calls for the same entry in one process share one execution: if 100 requests miss at the same moment, the method runs once and all of them receive its result (or its error, which is not cached).
 
+Sharing lasts as long as the `deadline`, 30 seconds unless the decorator or the default of `temporal()` says otherwise. A computation that runs longer, such as one stuck on a call that never answers, is no longer joined: the next caller runs the method again, and callers after it share that run. Callers already waiting keep waiting, as they would without the cache, and the late result is not stored. A warning is logged: `Key "user" has been computing for longer than its deadline. New callers compute again; callers already waiting keep waiting.` For a method that is slow on purpose, raise `deadline`; `Infinity` shares for as long as it runs.
+
+```typescript
+@Temporal({ key: report, ttl: HOUR, deadline: 5 * MINUTE })
+async monthlyReport() { ... }
+```
+
 `null` and `undefined` results are cached like any other.
 
 ### Persistent cache
@@ -178,6 +185,7 @@ class ConfigService {
 - **`required: true`.** Startup waits for the fill. If the method throws or the storage fails, startup fails with `Failed to fill required key "config" at startup.` and the original error as `cause`. Use it for values the application must not serve requests without.
 - **`required: false`** (the default). The fill is not waited for. If it fails, that is logged and the first call fills it.
 - **`refreshInterval`.** The value is recomputed on that interval. If a refresh fails, that is logged and the previous value keeps being served. Timers do not keep the process alive and are cleared when the application closes.
+- **`deadline`** (30 seconds unless set on the decorator or as a default of `persistent()`). A fill that runs longer is abandoned, with the same warning as a temporal cache: the next refresh starts a new one, callers that find no value compute it themselves instead of waiting, and whatever the abandoned fill returns later is not stored. A `required` fill that has not finished within its deadline fails startup, with `It did not finish within its deadline of 30000ms.` as the `cause`.
 - A persistent key can be declared once per storage. A second declaration throws when the class is defined.
 - A required key on a request-scoped or transient provider fails startup: there is no instance to fill it from.
 - Providers of a lazy-loaded module are not known at startup. Their persistent caches are filled on the first call, and `required` is not enforced for them.
@@ -460,6 +468,7 @@ One more line is a warning, not a failure: `Key "config" is required, but CacheM
 - **Busting a persistent key from an application that does not declare it.** That process cannot know the key is persistent, so it deletes the entry instead of starting a new generation. A fill under way in a declaring process at that moment can store the old value, and a persistent value has no `ttl`: it stays until the next refresh or bust. Instances of one application all declare the same keys, so this only concerns a second application on the same storage. There, bust the key with `all: true` (or `bustAllChildren: true` on a string key).
 - **Storing is not waited for.** The call that computed a result returns it before the storage has confirmed the store.
 - **`refreshInterval` is at most 2,147,483,647 ms** (about 24 days), the longest a Node.js timer can be.
+- **A deadline does not stop the method.** A promise cannot be cancelled: a computation past its deadline keeps running, and so does whatever it holds (a connection, a query). Bound the calls your method makes with their own timeouts.
 - **Decorators are the legacy TypeScript ones** (`experimentalDecorators`), like NestJS's own.
 
 ## Deprecated: `kind` among the options

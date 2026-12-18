@@ -13,7 +13,13 @@ Upgrade notes: [MIGRATION.md](./MIGRATION.md#from-20-to-21).
 - Direct busts: `key.bust(...identity)` and `key.bustAll()`. They never reject because the storage failed (the failure is logged); a value that cannot be identified rejects with a `TypeError`.
 - Declared keys are registered per storage: declaring a name twice on one storage throws, and so does using a key with a `Cache()` on another storage.
 - Exported types: `Key`, `Identity`, `BustOptions`, `BustTarget`, `TemporalDecorator`, `PersistentDecorator`, `BustDecorator`, `AsyncMethodDecorator`, `NoArgsAsyncMethodDecorator`, `DecoratorByArguments`, `DecoratorByParameters`, `DecoratorByReturn` and the options and defaults types.
+- `deadline` on `@Temporal` and `@Persistent`, and as a default of `temporal()` and `persistent()`: how long callers share one computation of an entry. A computation that runs longer is no longer joined, so a method that never settles holds only the calls already waiting on it, not its key until the process restarts. A persistent fill past its deadline is abandoned: refreshes go on and readers do not wait on it. A warning is logged each time. 30 seconds by default; `Infinity` shares for as long as the computation runs.
 - TypeScript 5.0 or later is stated as the minimum. The checks hold under `strict` and under Nest's default tsconfig.
+
+### Changed
+
+- A computation that runs longer than 30 seconds is no longer shared with callers that arrive after that: they run the method again, once per deadline, and a warning is logged. Raise `deadline` on a method that is slow on purpose.
+- A `required` persistent fill that takes longer than 30 seconds fails startup. Raise `deadline` on its decorator if the warmup takes longer.
 
 ## 2.0.0 - 2026-12-09
 

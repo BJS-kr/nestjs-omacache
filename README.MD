@@ -356,8 +356,15 @@ const cache = Cache({ storage: "default" });
     CacheModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: async (config: ConfigService) =>
-        new RedisStorage(await createFailFastRedis(config.get("REDIS_URL"))),
+      // IoredisStorage and these client options are shown under "Redis with ioredis" below
+      useFactory: (config: ConfigService) =>
+        new IoredisStorage(
+          new Redis(config.get("REDIS_URL"), {
+            commandTimeout: 500,
+            enableOfflineQueue: false,
+            maxRetriesPerRequest: 1,
+          })
+        ),
     }),
   ],
 })
@@ -366,7 +373,7 @@ export class AppModule {}
 
 - Several storages: `CacheModule.forRootAsync({ imports, storages: { main: { inject, useFactory }, local: { useFactory } } })`, with `Cache({ storage: "main" })` and so on. `useFactory` alone provides the storage named `"default"`.
 - Tests replace a storage like any provider: `.overrideProvider(cacheStorageToken("main")).useValue(new DefaultStorage())`. `cacheStorageToken()` is the token of `"default"`.
-- A factory that returns `null` turns caching off for that name: methods run as if undecorated, busts do nothing, nothing is logged. `useFactory: (config) => (config.get("CACHE") === "off" ? null : new RedisStorage(...))`.
+- A factory that returns `null` turns caching off for that name: methods run as if undecorated, busts do nothing, nothing is logged. `useFactory: (config) => (config.get("CACHE") === "off" ? null : new IoredisStorage(...))`.
 - The storage is plugged in when `CacheModule` is created, before any persistent fill, and taken out when the application closes. Closing its client stays with whoever created it.
 - Until a name is provided, as in a unit test that creates a service with `new` or in another provider's `onModuleInit`, its methods run without caching, busts do nothing, and a warning is logged, at most once per 10 seconds per key: `Key "user" uses storage "main", which is not provided yet. The original method was called without caching.`
 - A name used by a decorator in the application but provided by no `forRootAsync` fails startup: `Storage "mian" is used by Cache() but not provided to CacheModule.forRootAsync.`

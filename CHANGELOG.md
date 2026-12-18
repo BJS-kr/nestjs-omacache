@@ -15,10 +15,6 @@ Upgrade notes: [MIGRATION.md](./MIGRATION.md#from-20-to-21).
 - Exported types: `Key`, `Identity`, `BustOptions`, `BustTarget`, `TemporalDecorator`, `PersistentDecorator`, `BustDecorator`, `AsyncMethodDecorator`, `NoArgsAsyncMethodDecorator`, `DecoratorByArguments`, `DecoratorByParameters`, `DecoratorByReturn` and the options and defaults types.
 - TypeScript 5.0 or later is stated as the minimum. The checks hold under `strict` and under Nest's default tsconfig.
 
-### Changed
-
-- A string-key `@Temporal` without `paramIndex` is accepted only on a method without parameters; otherwise it did share one entry across all calls, such as `profile("alice")` and `profile("bob")`. To share one entry on purpose, write `paramIndex: []`. The check applies to options written inline in the decorator: options held in a variable typed `TemporalOptions`, or passed through a helper, keep the 2.0 typing. The deprecated `cache({ kind })` form keeps its loose typing.
-
 ## 2.0.0 - 2026-12-09
 
 Upgrade guide: [MIGRATION.md](./MIGRATION.md).

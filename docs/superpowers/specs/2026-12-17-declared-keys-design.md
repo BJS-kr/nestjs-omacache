@@ -118,6 +118,8 @@ A declared key named `"user"` with identity `[a, b]` addresses exactly the entri
 
 ### Tightening string-key temporal caches
 
+> **Reversed on 2026-12-18.** One entry for every call is the user's choice, not a mistake to refuse, and 2.1 stays purely additive. See ADR 0003.
+
 `@Temporal({ key: "name" })` without `paramIndex` is accepted only on a method without parameters (type error otherwise), closing problem 1 for string keys. Sharing one entry across all arguments on purpose is written `paramIndex: []`, which behaves as an absent `paramIndex` did. The deprecated `cache({ kind })` form keeps its loose typing.
 
 This can make 2.0 code fail to compile on a minor release, and ships in 2.1 anyway (decided: a failed build is better than silently mixing users' data). Each such site is either the bug of problem 1 or fixed by adding `paramIndex: []`. The CHANGELOG lists it under Changed with that fix, and the README's upgrade note says so. It is built as the last, separate step of the work.

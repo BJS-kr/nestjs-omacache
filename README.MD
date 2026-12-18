@@ -304,7 +304,7 @@ class UserController {
 
 Nothing checks that a read and a bust of one string key select the same arguments. A bust with an argument of another type than the read's (`find("42")` read, `rename(42)` bust) misses the entry, and the data stays stale until its ttl. Declared keys exist to catch that.
 
-A string-key `@Temporal` without `paramIndex` is accepted only on a method without parameters, since it would share one entry across every call. To share one entry across all arguments on purpose, write `paramIndex: []`. The check applies to options written inline in the decorator; options held in a variable typed `TemporalOptions`, or passed through a helper, keep the 2.0 typing.
+A string-key `@Temporal` without `paramIndex` keeps one entry for every call, whatever the arguments. That is what you want for a method whose result does not depend on them; when it does, select the arguments with `paramIndex` or declare the key with its identity.
 
 ## How arguments identify an entry
 

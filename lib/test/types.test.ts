@@ -67,6 +67,12 @@ export const neverCalled = () => {
       return id;
     }
 
+    // One entry for every call is the user's choice: no paramIndex is accepted on any method.
+    @Temporal({ key: "q", ttl: MINUTE })
+    async sharedWithoutParamIndex(id: number) {
+      return id;
+    }
+
     @Temporal({ key: "e", ttl: MINUTE })
     promiseWithoutAsync(): Promise<number> {
       return Promise.resolve(1);
@@ -78,12 +84,6 @@ export const neverCalled = () => {
     @Temporal({ key: "f", ttl: MINUTE })
     syncTemporal() {
       return 1;
-    }
-
-    // @ts-expect-error a method with parameters needs paramIndex
-    @Temporal({ key: "q", ttl: MINUTE })
-    async withParameter(id: number) {
-      return id;
     }
 
     // @ts-expect-error a persistent cache needs a method that returns a promise

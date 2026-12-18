@@ -154,7 +154,7 @@ Concurrent calls for the same entry in one process share one execution: if 100 r
 Sharing lasts as long as the `deadline`, 30 seconds unless the decorator or the default of `temporal()` says otherwise. A computation that runs longer, such as one stuck on a call that never answers, is no longer joined: the next caller runs the method again, and callers after it share that run. Callers already waiting keep waiting, as they would without the cache, and the late result is not stored. A warning is logged: `Key "user" has been computing for longer than its deadline. New callers compute again; callers already waiting keep waiting.` For a method that is slow on purpose, raise `deadline`; `Infinity` shares for as long as it runs.
 
 ```typescript
-@Temporal({ key: report, ttl: HOUR, deadline: 5 * MINUTE })
+@Temporal({ key: "monthly_report", ttl: HOUR, deadline: 5 * MINUTE })
 async monthlyReport() { ... }
 ```
 
